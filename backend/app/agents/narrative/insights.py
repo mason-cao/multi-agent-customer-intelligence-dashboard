@@ -1,6 +1,7 @@
 """Rank insights from computed metrics."""
 
 from typing import Any, Dict, List
+
 from app.utils.formatting import format_currency as _fmt_currency
 
 
@@ -50,7 +51,7 @@ def _generate_insights(s: Dict[str, Any]) -> List[Dict[str, Any]]:
             "category": "sentiment",
             "scope": "global",
         })
-    elif s["avg_sentiment"] > 0.15:
+    elif s["sentiment_label"] == "positive":
         insights.append({
             "text": (
                 f"Customer sentiment is positive overall "
@@ -76,11 +77,21 @@ def _generate_insights(s: Dict[str, Any]) -> List[Dict[str, Any]]:
         })
 
     if s["immediate_count"] > 0:
+        # Name what the P1 queue actually holds. This used to quote the whole
+        # Critical tier, which is larger than the queue it was "included" in.
+        p1_breakdown = [
+            f"{count:,} {label}"
+            for count, label in (
+                (s["escalation_count"], "customer-success escalations"),
+                (s["payment_recovery_count"], "payment recoveries"),
+            )
+            if count
+        ]
         insights.append({
             "text": (
                 f"{s['immediate_count']:,} customers require immediate "
-                f"intervention (P1 priority), including "
-                f"{s['critical_count']:,} critical churn escalations."
+                f"intervention (P1 priority)"
+                + (f": {' and '.join(p1_breakdown)}." if p1_breakdown else ".")
             ),
             "importance": min(95, 55 + s["immediate_count"] * 0.05),
             "category": "action",

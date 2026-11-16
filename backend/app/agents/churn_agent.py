@@ -1,17 +1,36 @@
-"""Churn pipeline stage."""
+"""ChurnAgent: gradient-boosted churn scores with SHAP-based explanations.
+
+Probabilities come from cross-validation, so each customer is scored by a
+model that never saw them. A second model fitted on everyone supplies the
+SHAP values behind the per-customer risk factors.
+"""
 
 import json
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Tuple
+
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import GradientBoostingClassifier
 from sklearn.model_selection import cross_val_predict
 from sqlalchemy import text
+
 from app.agents.base import BaseAgent
+from app.agents.churn.definitions import (
+    CV_FOLDS,
+    DEFAULT_DAYS_UNTIL_RENEWAL,
+    FEATURE_DISPLAY_NAMES,
+    MODEL_FEATURES,
+    MODEL_PARAMS,
+    SCORING_VERSION,
+)
+from app.agents.churn.explanations import (
+    _assign_tiers_by_rank,
+    _generate_explanation,
+    _top_shap_factors,
+)
 from app.db.outputs import replace_output
-from app.agents.churn.definitions import SCORING_VERSION, MODEL_FEATURES, FEATURE_DISPLAY_NAMES, MODEL_PARAMS, REFERENCE_DATE
-from app.agents.churn.explanations import _assign_tiers_by_rank, _top_shap_factors, _generate_explanation
+from app.services.feature_engine import REFERENCE_DATE
 
 
 class ChurnAgent(BaseAgent):
@@ -21,10 +40,8 @@ class ChurnAgent(BaseAgent):
         return "churn"
 
     def run(self, db) -> Dict[str, Any]:
-        engine = db.get_bind()
-
         features_df, segments_df, subs_df, customers_df = self._load_inputs(
-            engine
+            db.connection()
         )
 
         X, customer_ids = self._build_feature_matrix(
@@ -46,8 +63,23 @@ class ChurnAgent(BaseAgent):
             .values.astype(int)
         )
 
-        # a model that never saw them during training — no data leakage)
-        probabilities = self._cross_validate(X, y)
+        # Stratified folds need at least one churned and one retained customer
+        # each. Shrink the fold count for tiny workspaces, and say so plainly
+        # when there is nothing to learn from.
+        folds = min(CV_FOLDS, int(np.bincount(y, minlength=2).min()))
+        if folds < 2:
+            return {
+                "status": "failed",
+                "rows_affected": 0,
+                "tokens_used": 0,
+                "model_used": None,
+                "error": (
+                    "Churn model needs at least 2 churned and 2 retained customers; "
+                    f"found {int(y.sum())} churned of {len(y)}"
+                ),
+            }
+
+        probabilities = self._cross_validate(X, y, folds)
 
         model = self._train_model(X, y)
 
@@ -143,26 +175,24 @@ class ChurnAgent(BaseAgent):
 
         return (len(errors) == 0, errors)
 
-    # Data loading
-
-    def _load_inputs(self, engine):
+    def _load_inputs(self, conn):
         """Load the four input tables needed for churn scoring."""
         features_df = pd.read_sql(
-            text("SELECT * FROM customer_features"), engine
+            text("SELECT * FROM customer_features"), conn
         )
         segments_df = pd.read_sql(
             text("SELECT customer_id, segment_id FROM customer_segments"),
-            engine,
+            conn,
         )
         subs_df = pd.read_sql(
             text(
                 "SELECT customer_id, mrr, payment_failures_90d, "
                 "auto_renew, renewal_date FROM subscriptions"
             ),
-            engine,
+            conn,
         )
         customers_df = pd.read_sql(
-            text("SELECT customer_id, is_churned FROM customers"), engine
+            text("SELECT customer_id, is_churned FROM customers"), conn
         )
 
         self._logger.info(
@@ -173,8 +203,6 @@ class ChurnAgent(BaseAgent):
             customers=len(customers_df),
         )
         return features_df, segments_df, subs_df, customers_df
-
-    # Feature engineering
 
     def _build_feature_matrix(
         self, features_df, segments_df, subs_df
@@ -188,13 +216,11 @@ class ChurnAgent(BaseAgent):
 
         # Compute days_until_renewal and aggregate per-customer subscriptions
         subs = subs_df.copy()
-        subs["days_until_renewal"] = subs["renewal_date"].apply(
-            lambda d: max(
-                0,
-                (pd.to_datetime(d) - pd.Timestamp(REFERENCE_DATE)).days,
-            )
-            if pd.notna(d)
-            else 180
+        renewal = pd.to_datetime(subs["renewal_date"], errors="coerce")
+        subs["days_until_renewal"] = (
+            (renewal - pd.Timestamp(REFERENCE_DATE)).dt.days
+            .clip(lower=0)
+            .fillna(DEFAULT_DAYS_UNTIL_RENEWAL)
         )
         subs_agg = (
             subs.groupby("customer_id")
@@ -217,7 +243,7 @@ class ChurnAgent(BaseAgent):
             "mrr": 0.0,
             "payment_failures_90d": 0,
             "auto_renew": 1,
-            "days_until_renewal": 180,
+            "days_until_renewal": DEFAULT_DAYS_UNTIL_RENEWAL,
             "segment_id": 4,
         }
         for col, val in defaults.items():
@@ -236,13 +262,11 @@ class ChurnAgent(BaseAgent):
         self._logger.info("feature_matrix_built", shape=list(X.shape))
         return X, customer_ids
 
-    # Cross-validated scoring
-
-    def _cross_validate(self, X, y):
-        """Generate out-of-fold churn probabilities via 5-fold CV."""
+    def _cross_validate(self, X, y, folds: int):
+        """Generate out-of-fold churn probabilities via stratified CV."""
         probabilities = cross_val_predict(
             GradientBoostingClassifier(**MODEL_PARAMS),
-            X, y, cv=5, method="predict_proba",
+            X, y, cv=folds, method="predict_proba",
         )[:, 1]
 
         self._logger.info(
@@ -250,8 +274,6 @@ class ChurnAgent(BaseAgent):
             avg_probability=round(float(probabilities.mean()), 4),
         )
         return probabilities
-
-    # Model training (for SHAP explanations)
 
     def _train_model(self, X, y):
         """Train a GradientBoosting classifier on the full dataset for SHAP."""
@@ -263,8 +285,6 @@ class ChurnAgent(BaseAgent):
             churn_rate=round(float(y.mean()), 4),
         )
         return model
-
-    # SHAP analysis
 
     def _compute_shap(self, model, X):
         """Compute per-customer SHAP values and global feature importance."""
@@ -293,8 +313,6 @@ class ChurnAgent(BaseAgent):
             top_features=list(global_importance.keys())[:5],
         )
         return shap_values, global_importance
-
-    # Prediction assembly
 
     def _build_predictions(
         self, customer_ids, probabilities, shap_matrix, X

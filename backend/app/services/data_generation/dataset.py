@@ -3,13 +3,18 @@
 from collections.abc import Callable
 
 import numpy as np
+import pandas as pd
 from faker import Faker
 
 from app.db.database import Base
-from app.services.data_generation.activity import generate_campaigns, generate_events, generate_orders
+from app.services.data_generation.activity import (
+    generate_campaigns,
+    generate_events,
+    generate_orders,
+)
 from app.services.data_generation.customers import generate_customers, generate_subscriptions
-from app.services.data_generation.feedback import generate_feedback, generate_tickets
 from app.services.data_generation.definitions import CHURN_RATE, NUM_CUSTOMERS
+from app.services.data_generation.feedback import generate_feedback, generate_tickets
 
 
 def generate_dataset(
@@ -30,6 +35,8 @@ def generate_dataset(
     if on_stage:
         on_stage(1, "Creating customer profiles")
     customers = generate_customers(rng, fake, customer_count, churn_rate, primary_industry)
+    # A stage produces one frame, or an iterator of frames for a table too
+    # large to build in memory at once.
     stages = (
         ("subscriptions", "Generating subscriptions", lambda: generate_subscriptions(customers, rng)),
         ("orders", "Generating orders & transactions", lambda: generate_orders(customers, rng)),
@@ -45,8 +52,10 @@ def generate_dataset(
         for index, (table, label, generate) in enumerate(stages, start=2):
             if on_stage:
                 on_stage(index, label)
-            frame = generate()
-            frame.to_sql(table, connection, if_exists="append", index=False)
-            counts[table] = len(frame)
-            del frame
+            produced = generate()
+            frames = [produced] if isinstance(produced, pd.DataFrame) else produced
+            counts[table] = 0
+            for frame in frames:
+                frame.to_sql(table, connection, if_exists="append", index=False)
+                counts[table] += len(frame)
     return counts

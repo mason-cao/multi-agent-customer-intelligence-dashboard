@@ -5,12 +5,21 @@ import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Tuple
+
 import pandas as pd
+
 from app.agents.base import BaseAgent
+from app.agents.query.handlers import INTENT_HANDLERS
+from app.agents.query.intents import (
+    INTENT_META,
+    SUPPORTED_DESCRIPTIONS,
+    UNSUPPORTED_FOLLOWUPS,
+    _sanitize_params,
+    classify_intent,
+    extract_params,
+)
 from app.db.outputs import replace_output
 from app.utils.privacy import text_log_metadata
-from app.agents.query.intents import INTENT_META, UNSUPPORTED_FOLLOWUPS, SUPPORTED_DESCRIPTIONS, extract_params, _sanitize_params, classify_intent
-from app.agents.query.handlers import INTENT_HANDLERS
 
 
 QUERY_VERSION = "intent-v2"
@@ -20,6 +29,7 @@ QUERY_RESULT_COLUMNS = [
     "answer_text", "structured_result", "source_tables", "row_count",
     "execution_ms", "query_version", "executed_at",
 ]
+
 
 class QueryAgent(BaseAgent):
 
@@ -128,7 +138,7 @@ class QueryAgent(BaseAgent):
                     row_count=result.get("row_count"),
                 )
             except Exception as exc:
-                self._logger.error("query_failed", intent=intent, error_type=type(exc).__name__)
+                self._logger.exception("query_failed", intent=intent, error_type=type(exc).__name__)
         response["execution_ms"] = int((time.monotonic() - started) * 1000)
         return response
 

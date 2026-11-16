@@ -1,9 +1,15 @@
 """Consistency checks for pipeline outputs."""
 
 from typing import Any, Dict, List
+
 import pandas as pd
 from sqlalchemy import text
+
 from app.agents.auditing.results import _make_result, unavailable_result
+from app.agents.sentiment.definitions import (
+    CUSTOMER_NEGATIVE_SENTIMENT,
+    CUSTOMER_POSITIVE_SENTIMENT,
+)
 
 
 def _check_consistency(engine, now: str) -> List[Dict[str, Any]]:
@@ -25,7 +31,7 @@ def _check_consistency(engine, now: str) -> List[Dict[str, Any]]:
         # Customers with Critical churn AND negative sentiment AND monitor_only
         violations = df[
             (df["risk_tier"] == "Critical")
-            & (df["avg_sent"].fillna(0) < -0.15)
+            & (df["avg_sent"].fillna(0) < CUSTOMER_NEGATIVE_SENTIMENT)
             & (df["action_code"] == "monitor_only")
         ]
         count = len(violations)
@@ -109,7 +115,7 @@ def _check_consistency(engine, now: str) -> List[Dict[str, Any]]:
             engine,
         )
         # Only flag if sentiment is actually positive
-        violations = df[df["avg_sent"].fillna(0) > 0.15]
+        violations = df[df["avg_sent"].fillna(0) > CUSTOMER_POSITIVE_SENTIMENT]
         count = len(violations)
         ok = count == 0
         results.append(_make_result(

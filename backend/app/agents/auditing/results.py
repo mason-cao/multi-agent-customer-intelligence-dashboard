@@ -2,6 +2,7 @@
 
 import uuid
 from typing import Any, Dict
+
 from app.agents.auditing.definitions import AUDIT_VERSION
 
 
@@ -13,10 +14,10 @@ def _make_result(
     audit_message: str,
     now: str,
     entity_type: str = "table",
-    entity_id: str = None,
-    expected_value: str = None,
-    actual_value: str = None,
-    affected_rows: int = None,
+    entity_id: str | None = None,
+    expected_value: str | None = None,
+    actual_value: str | None = None,
+    affected_rows: int | None = None,
 ) -> Dict[str, Any]:
     """Build a single audit result row."""
     return {

@@ -4,7 +4,7 @@ import json
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Tuple
-from sqlalchemy import text
+
 from app.agents.narrative.definitions import NARRATIVE_VERSION
 from app.utils.formatting import format_currency as _fmt_currency
 
@@ -46,6 +46,7 @@ def _assemble_sections(
 
     return sections
 
+
 def _build_executive_overview(
     s: Dict, _insights: List[Dict]
 ) -> Tuple[str, str]:
@@ -56,7 +57,7 @@ def _build_executive_overview(
     intro = f"{scenario_desc} " if scenario_desc else ""
 
     para1 = (
-        f"{intro}Across {s['total_customers']:,} active customers generating "
+        f"{intro}Across {s['total_customers']:,} customers generating "
         f"{s['total_revenue_fmt']} in cumulative revenue, {company} "
         f"identifies {s['high_risk_count']:,} customers "
         f"({s['high_risk_pct']:.1f}%) at high or critical churn risk. "
@@ -80,6 +81,7 @@ def _build_executive_overview(
 
     return title, f"{para1}\n\n{para2}"
 
+
 def _build_key_findings(
     _s: Dict, insights: List[Dict]
 ) -> Tuple[str, str]:
@@ -91,6 +93,7 @@ def _build_key_findings(
         lines.append(f"{i}. {ins['text']}")
 
     return title, "\n".join(lines)
+
 
 def _build_churn_analysis(
     s: Dict, _insights: List[Dict]
@@ -139,6 +142,7 @@ def _build_churn_analysis(
 
     return title, f"{para1}\n\n{para2}{para3}"
 
+
 def _build_sentiment_analysis(
     s: Dict, _insights: List[Dict]
 ) -> Tuple[str, str]:
@@ -182,6 +186,7 @@ def _build_sentiment_analysis(
         parts.append(para3)
     return title, "\n\n".join(parts)
 
+
 def _build_segment_highlights(
     s: Dict, _insights: List[Dict]
 ) -> Tuple[str, str]:
@@ -210,6 +215,7 @@ def _build_segment_highlights(
         )
 
     return title, "\n".join(lines)
+
 
 def _build_action_priorities(
     s: Dict, _insights: List[Dict]
@@ -245,6 +251,7 @@ def _build_action_priorities(
 
     return title, f"{para1}\n\n{para2}\n\n{para3}"
 
+
 def _build_revenue_snapshot(
     s: Dict, _insights: List[Dict]
 ) -> Tuple[str, str]:
@@ -273,6 +280,7 @@ def _build_revenue_snapshot(
     para2 = "Revenue by segment: " + ", ".join(rev_lines) + "."
 
     return title, f"{para1}\n\n{para2}"
+
 
 def _section_metrics(s: Dict, summary_type: str) -> Dict[str, Any]:
     """Extract supporting metrics relevant to each section type."""

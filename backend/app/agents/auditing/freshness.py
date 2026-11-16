@@ -1,8 +1,10 @@
 """Freshness checks for pipeline outputs."""
 
 from typing import Any, Dict, List
+
 import pandas as pd
 from sqlalchemy import text
+
 from app.agents.auditing.results import _make_result
 
 

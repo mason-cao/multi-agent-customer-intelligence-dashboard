@@ -1,12 +1,22 @@
-"""Recommendation pipeline stage."""
+"""RecommendationAgent: one next-best action per customer from a rule cascade.
+
+Combines the upstream agents' signals (features, segment, churn risk,
+sentiment) with subscription data. Rules live in recommendation/rules.py.
+"""
 
 from typing import Any, Dict, List, Tuple
+
 import pandas as pd
 from sqlalchemy import text
+
 from app.agents.base import BaseAgent
-from app.db.outputs import replace_output
 from app.agents.recommendation.definitions import RECOMMENDATION_VERSION
-from app.agents.recommendation.rules import _compute_thresholds, _add_derived_columns, _evaluate_all
+from app.agents.recommendation.rules import (
+    _add_derived_columns,
+    _compute_thresholds,
+    _evaluate_all,
+)
+from app.db.outputs import replace_output
 
 
 class RecommendationAgent(BaseAgent):
@@ -16,9 +26,7 @@ class RecommendationAgent(BaseAgent):
         return "recommendation"
 
     def run(self, db) -> Dict[str, Any]:
-        engine = db.get_bind()
-
-        df = self._load_and_merge(engine)
+        df = self._load_and_merge(db.connection())
         self._logger.info("merged_signals", customers=len(df))
 
         if df.empty:
@@ -37,7 +45,9 @@ class RecommendationAgent(BaseAgent):
             thresholds={k: round(v, 4) for k, v in thresholds.items()},
         )
 
-        top_plan = df.loc[df["mrr"].idxmax(), "plan_tier"] if len(df) > 0 else "enterprise"
+        # The plan of the highest-MRR customer stands in for "top tier", so
+        # nobody already on it is told to upgrade.
+        top_plan = df.loc[df["mrr"].idxmax(), "plan_tier"]
 
         recommendations = _evaluate_all(df, thresholds, top_plan)
         self._logger.info("rules_evaluated", recommendations=len(recommendations))
@@ -131,9 +141,7 @@ class RecommendationAgent(BaseAgent):
 
         return (len(errors) == 0, errors)
 
-    # Data loading
-
-    def _load_and_merge(self, engine) -> pd.DataFrame:
+    def _load_and_merge(self, conn) -> pd.DataFrame:
         """Load all signal tables and merge into one row per customer."""
         features = pd.read_sql(
             text(
@@ -142,7 +150,7 @@ class RecommendationAgent(BaseAgent):
                 "support_ticket_count_30d, tenure_days "
                 "FROM customer_features"
             ),
-            engine,
+            conn,
         )
 
         segments = pd.read_sql(
@@ -150,7 +158,7 @@ class RecommendationAgent(BaseAgent):
                 "SELECT customer_id, segment_code, segment_name "
                 "FROM customer_segments"
             ),
-            engine,
+            conn,
         )
 
         churn = pd.read_sql(
@@ -158,7 +166,7 @@ class RecommendationAgent(BaseAgent):
                 "SELECT customer_id, churn_probability, risk_tier "
                 "FROM churn_predictions"
             ),
-            engine,
+            conn,
         )
 
         # Aggregate sentiment from sentiment_results (more reliable than
@@ -168,7 +176,7 @@ class RecommendationAgent(BaseAgent):
                 "SELECT customer_id, AVG(sentiment_score) as avg_sentiment "
                 "FROM sentiment_results GROUP BY customer_id"
             ),
-            engine,
+            conn,
         )
 
         # Subscription-level aggregation (per customer)
@@ -178,7 +186,7 @@ class RecommendationAgent(BaseAgent):
                 "payment_failures_90d, auto_renew "
                 "FROM subscriptions"
             ),
-            engine,
+            conn,
         )
         # Keep the plan tier with the highest MRR per customer
         subs_sorted = subs.sort_values("mrr", ascending=False)

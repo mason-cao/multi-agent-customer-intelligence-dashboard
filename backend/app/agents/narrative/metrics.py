@@ -1,9 +1,18 @@
 """Aggregate workspace data for deterministic executive summaries."""
 
 import json
+from collections import Counter
 from typing import Any, Dict
+
 import pandas as pd
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.agents.sentiment.definitions import (
+    CUSTOMER_NEGATIVE_SENTIMENT,
+    NEGATIVE_THRESHOLD,
+    POSITIVE_THRESHOLD,
+)
 from app.utils.formatting import format_currency as _fmt_currency
 
 
@@ -11,10 +20,12 @@ def _aggregate_metrics(engine) -> Dict[str, Any]:
     """Aggregate all upstream tables into a single stats dictionary."""
     s: Dict[str, Any] = {}
 
+    # Datasets generated outside a workspace (the CLI scripts) have no context
+    # rows, and older ones may lack the table; the narrative just reads generic.
     try:
         ctx = pd.read_sql(text("SELECT key, value FROM workspace_context"), engine)
         ws_ctx = dict(zip(ctx["key"], ctx["value"]))
-    except Exception:
+    except (SQLAlchemyError, pd.errors.DatabaseError):
         ws_ctx = {}
     s["company_name"] = ws_ctx.get("company_name", "the platform")
     s["scenario_description"] = ws_ctx.get("scenario_description", "")
@@ -116,18 +127,25 @@ def _aggregate_metrics(engine) -> Dict[str, Any]:
 
     sent_agg = pd.read_sql(
         text(
-            "SELECT customer_id, AVG(sentiment_score) as avg_s "
+            "SELECT customer_id, AVG(sentiment_score) as avg_s, COUNT(*) as docs "
             "FROM sentiment_results GROUP BY customer_id"
         ),
         engine,
     )
-    s["avg_sentiment"] = float(sent_agg["avg_s"].mean())
+    # The headline average is per document, the same figure the dashboard KPI
+    # and the audit's groundedness check use. It used to be an average of
+    # per-customer averages, so the summary and the KPI beside it disagreed.
+    s["avg_sentiment"] = float(
+        (sent_agg["avg_s"] * sent_agg["docs"]).sum() / sent_agg["docs"].sum()
+    )
     s["sentiment_label"] = (
-        "positive" if s["avg_sentiment"] > 0.15
-        else "negative" if s["avg_sentiment"] < -0.15
+        "positive" if s["avg_sentiment"] > POSITIVE_THRESHOLD
+        else "negative" if s["avg_sentiment"] < NEGATIVE_THRESHOLD
         else "neutral"
     )
-    s["negative_sentiment_count"] = int((sent_agg["avg_s"] < -0.15).sum())
+    s["negative_sentiment_count"] = int(
+        (sent_agg["avg_s"] < CUSTOMER_NEGATIVE_SENTIMENT).sum()
+    )
     s["negative_sentiment_pct"] = round(
         s["negative_sentiment_count"] / len(sent_agg) * 100, 1
     )
@@ -146,14 +164,13 @@ def _aggregate_metrics(engine) -> Dict[str, Any]:
         text("SELECT topics FROM sentiment_results WHERE topics IS NOT NULL"),
         engine,
     )
-    topic_counts: Dict[str, int] = {}
+    topic_counts: Counter = Counter()
     for row in topics_df["topics"]:
         try:
-            for t in json.loads(row):
-                topic_counts[t] = topic_counts.get(t, 0) + 1
+            topic_counts.update(json.loads(row))
         except (json.JSONDecodeError, TypeError):
             pass
-    s["top_topics"] = sorted(topic_counts.items(), key=lambda x: -x[1])[:7]
+    s["top_topics"] = topic_counts.most_common(7)
 
     recs = pd.read_sql(
         text(
@@ -172,6 +189,8 @@ def _aggregate_metrics(engine) -> Dict[str, Any]:
     s["retention_count"] = int(s["rec_category_dist"].get("retention", 0))
     s["growth_count"] = int(s["rec_category_dist"].get("growth", 0))
     s["immediate_count"] = int((recs["action_priority"] == 1).sum())
+    s["escalation_count"] = int(s["rec_action_dist"].get("escalate_to_cs", 0))
+    s["payment_recovery_count"] = int(s["rec_action_dist"].get("payment_recovery", 0))
     s["urgent_count"] = int((recs["action_priority"] <= 2).sum())
     s["avg_urgency"] = float(recs["urgency_score"].mean())
 

@@ -143,7 +143,7 @@ class BaseAgent(ABC):
             elapsed_ms = int(
                 (datetime.now(timezone.utc) - started_at).total_seconds() * 1000
             )
-            self._logger.error(
+            self._logger.exception(
                 "agent_failed",
                 run_id=run_id,
                 duration_ms=elapsed_ms,
@@ -164,7 +164,7 @@ class BaseAgent(ABC):
                     error_message=str(exc),
                 )
             except Exception:
-                self._logger.error("agent_failure_audit_write_failed", run_id=run_id)
+                self._logger.exception("agent_failure_audit_write_failed", run_id=run_id)
 
             return {
                 "status": "failed",

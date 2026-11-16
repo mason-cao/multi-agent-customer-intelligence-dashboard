@@ -1,8 +1,11 @@
 """Read-only customers query handlers with bound parameters."""
 
 from typing import Any, Dict, Optional
+
 import pandas as pd
 from sqlalchemy import text
+
+from app.agents.sentiment.definitions import CUSTOMER_NEGATIVE_SENTIMENT
 
 
 def _handle_top_risk_customers(engine, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -50,6 +53,7 @@ def _handle_top_risk_customers(engine, params: Optional[Dict[str, Any]] = None) 
         "row_count": len(rows),
     }
 
+
 def _handle_high_risk_negative(engine, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Actions for high-risk + negative-sentiment customers."""
     df = pd.read_sql(
@@ -65,11 +69,12 @@ def _handle_high_risk_negative(engine, params: Optional[Dict[str, Any]] = None) 
             "WHERE cp.risk_tier IN ('Critical', 'High') "
             "GROUP BY r.customer_id, r.action_label, r.urgency_score, "
             "r.primary_driver, cp.churn_probability, cp.risk_tier, cs.segment_name "
-            "HAVING avg_sentiment < -0.15 "
+            "HAVING avg_sentiment < :negative "
             "ORDER BY cp.churn_probability DESC "
             "LIMIT 15"
         ),
         engine,
+        params={"negative": CUSTOMER_NEGATIVE_SENTIMENT},
     )
     rows = df.to_dict("records")
     # Also get action distribution for this group (one row per customer)
@@ -81,9 +86,10 @@ def _handle_high_risk_negative(engine, params: Optional[Dict[str, Any]] = None) 
             "LEFT JOIN sentiment_results sr ON r.customer_id = sr.customer_id "
             "WHERE cp.risk_tier IN ('Critical', 'High') "
             "GROUP BY r.customer_id, r.action_label "
-            "HAVING AVG(sr.sentiment_score) < -0.15"
+            "HAVING AVG(sr.sentiment_score) < :negative"
         ),
         engine,
+        params={"negative": CUSTOMER_NEGATIVE_SENTIMENT},
     )
 
     action_counts = dist.groupby("action_label").size().sort_values(ascending=False)
@@ -107,6 +113,7 @@ def _handle_high_risk_negative(engine, params: Optional[Dict[str, Any]] = None) 
         "source_tables": "recommendations,churn_predictions,sentiment_results,customer_segments",
         "row_count": total_affected,
     }
+
 
 def _handle_customer_lookup(engine, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Look up specific customers by name/company/id. The search term is always
@@ -162,6 +169,7 @@ def _handle_customer_lookup(engine, params: Optional[Dict[str, Any]] = None) -> 
         "source_tables": src,
         "row_count": len(rows),
     }
+
 
 def _handle_industry_breakdown(engine, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Customer count, average revenue, and average churn per industry."""

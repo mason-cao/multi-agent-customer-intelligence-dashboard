@@ -1,6 +1,7 @@
 """Read-only reports query handlers with bound parameters."""
 
 from typing import Any, Dict, Optional
+
 import pandas as pd
 from sqlalchemy import text
 
@@ -34,6 +35,7 @@ def _handle_recommendation_dist(engine, params: Optional[Dict[str, Any]] = None)
         "row_count": len(rows),
     }
 
+
 def _handle_priority_actions(engine, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Highest-priority retention actions (immediate + this_week timeframe)."""
     df = pd.read_sql(
@@ -64,6 +66,7 @@ def _handle_priority_actions(engine, params: Optional[Dict[str, Any]] = None) ->
         "row_count": len(rows),
     }
 
+
 def _handle_executive_insights(engine, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Current executive narrative summaries."""
     df = pd.read_sql(
@@ -88,6 +91,7 @@ def _handle_executive_insights(engine, params: Optional[Dict[str, Any]] = None) 
         "source_tables": "executive_summaries",
         "row_count": len(rows),
     }
+
 
 def _handle_audit_findings(engine, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Current audit warnings and failures."""
@@ -125,6 +129,7 @@ def _handle_audit_findings(engine, params: Optional[Dict[str, Any]] = None) -> D
         "source_tables": "audit_results",
         "row_count": total,
     }
+
 
 def _handle_ticket_topics(engine, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Most common support ticket topics (by category), with open counts."""

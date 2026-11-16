@@ -1,14 +1,48 @@
-"""Sentiment pipeline stage."""
+"""SentimentAgent: score feedback and support tickets, then roll up per customer.
+
+Deterministic keyword-and-metadata scoring (no LLM), so every score can be
+traced back to a rating, a ticket category, or a matched word.
+"""
 
 import json
 import re
+from collections import Counter
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Tuple
+
 import pandas as pd
 from sqlalchemy import text
+
 from app.agents.base import BaseAgent
+from app.agents.sentiment.definitions import (
+    CATEGORY_SCORES,
+    EMOTION_KEYWORDS,
+    NEGATIVE_THRESHOLD,
+    NEGATIVE_WORDS,
+    POSITIVE_THRESHOLD,
+    POSITIVE_WORDS,
+    PRIORITY_MODIFIERS,
+    RESOLUTION_MODIFIERS,
+    TOPIC_KEYWORDS,
+)
 from app.db.outputs import replace_output
-from app.agents.sentiment.definitions import TOPIC_KEYWORDS, EMOTION_KEYWORDS, POSITIVE_WORDS, NEGATIVE_WORDS, CATEGORY_SCORES, PRIORITY_MODIFIERS, RESOLUTION_MODIFIERS, NEGATIVE_THRESHOLD, POSITIVE_THRESHOLD
+
+
+def _keyword_patterns(taxonomy: Dict[str, List[str]]) -> Dict[str, re.Pattern]:
+    """Compile each label's keywords into one pattern anchored at a word start.
+
+    Keywords are stems ("onboard" should match "onboarding"), so only the
+    leading edge is anchored. Plain substring matching tagged any text
+    containing "guide" or "build" as usability because of the keyword "ui".
+    """
+    return {
+        label: re.compile(r"\b(?:" + "|".join(map(re.escape, keywords)) + ")")
+        for label, keywords in taxonomy.items()
+    }
+
+
+TOPIC_PATTERNS = _keyword_patterns(TOPIC_KEYWORDS)
+EMOTION_PATTERNS = _keyword_patterns(EMOTION_KEYWORDS)
 
 
 class SentimentAgent(BaseAgent):
@@ -17,24 +51,25 @@ class SentimentAgent(BaseAgent):
     def name(self) -> str:
         return "sentiment"
 
-    # Main run
-
     def run(self, db) -> Dict[str, Any]:
-        engine = db.get_bind()
+        # Everything goes through the session's own connection: the bulk write
+        # below can spill SQLite's page cache and hold an exclusive lock until
+        # commit, which would block a read on any second connection.
+        conn = db.connection()
 
         feedback = pd.read_sql(
             text(
                 "SELECT feedback_id, customer_id, submitted_at, "
                 "channel, rating, text FROM feedback"
             ),
-            engine,
+            conn,
         )
         tickets = pd.read_sql(
             text(
                 "SELECT ticket_id, customer_id, category, priority, "
                 "text, resolution_status FROM support_tickets"
             ),
-            engine,
+            conn,
         )
         self._logger.info(
             "loaded_sources", feedback=len(feedback), tickets=len(tickets),
@@ -43,30 +78,27 @@ class SentimentAgent(BaseAgent):
         fb_results = self._score_feedback(feedback)
         tk_results = self._score_tickets(tickets)
 
-        all_results = pd.concat([fb_results, tk_results], ignore_index=True)
+        scored = [frame for frame in (fb_results, tk_results) if not frame.empty]
+        all_results = (
+            pd.concat(scored, ignore_index=True) if scored
+            else pd.DataFrame(columns=RESULT_COLUMNS)
+        )
         all_results["computed_at"] = datetime.now(timezone.utc).isoformat()
 
-        self._logger.info("writing_sentiment_results", rows=len(all_results))
+        # Count topics before the lists are serialized for storage.
+        topic_counts = Counter(
+            topic for topics in all_results["topics"] for topic in topics
+        )
+        for column in ("emotions", "topics"):
+            all_results[column] = all_results[column].map(json.dumps)
+
         replace_output(db, "sentiment_results", all_results)
 
-        customers_updated = self._update_customer_aggregates(
-            all_results, feedback, db, engine,
-        )
+        customers_updated = self._update_customer_aggregates(all_results, feedback, db)
 
         label_dist = all_results["sentiment_label"].value_counts().to_dict()
         avg_score = round(float(all_results["sentiment_score"].mean()), 4)
-
-        topic_counts: Dict[str, int] = {}
-        for topics_json in all_results["topics"].dropna():
-            try:
-                for t in json.loads(topics_json):
-                    topic_counts[t] = topic_counts.get(t, 0) + 1
-            except (json.JSONDecodeError, TypeError):
-                pass
-
-        top_topics = dict(
-            sorted(topic_counts.items(), key=lambda x: -x[1])[:10]
-        )
+        top_topics = dict(topic_counts.most_common(10))
 
         self._logger.info(
             "sentiment_complete",
@@ -75,8 +107,6 @@ class SentimentAgent(BaseAgent):
             avg_score=avg_score,
         )
 
-        # Stay in the output transaction: large SQLite writes can spill the
-        # page cache and hold an exclusive lock until the agent commits.
         total_customers = db.execute(
             text("SELECT COUNT(*) FROM customers")
         ).scalar_one()
@@ -102,175 +132,68 @@ class SentimentAgent(BaseAgent):
             },
         }
 
-    # Feedback scoring — rating-based with keyword adjustment
-
     def _score_feedback(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Score feedback from its 1-10 rating, nudged by keywords in the text."""
         rows = []
-        for _, r in df.iterrows():
-            txt = r["text"] or ""
-            rating = r["rating"]
-
-            # Linear map: rating 1→−1.0, 5.5→0.0, 10→+1.0
-            base_score = (rating - 5.5) / 4.5
-            # Keyword adjustment scaled to ±0.075 so rating dominates
-            adj = self._keyword_adjustment(txt) * 0.5
-            score = round(max(-1.0, min(1.0, base_score + adj)), 4)
-
-            rows.append({
-                "document_id": r["feedback_id"],
-                "document_type": "feedback",
-                "customer_id": r["customer_id"],
-                "sentiment_score": score,
-                "sentiment_label": _score_to_label(score),
-                "emotions": json.dumps(self._extract_emotions(txt, score)),
-                "topics": json.dumps(self._extract_topics(txt)),
-                "summary": txt[:200],
-            })
-        return pd.DataFrame(rows)
-
-    # Ticket scoring — category + priority + resolution + keywords
+        for r in df.itertuples(index=False):
+            txt = r.text or ""
+            # Keywords are scaled to +/-0.075 so the rating dominates.
+            score = _clamp(_rating_score(r.rating) + _keyword_adjustment(txt) * 0.5)
+            rows.append(_result_row(
+                r.feedback_id, "feedback", r.customer_id, score, _extract_topics(txt), txt,
+            ))
+        return pd.DataFrame(rows, columns=RESULT_COLUMNS)
 
     def _score_tickets(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Score tickets from category, priority, and resolution, plus keywords."""
         rows = []
-        for _, r in df.iterrows():
-            txt = r["text"] or ""
-            category = r["category"] or ""
-            priority = r["priority"] or "medium"
-            resolution = r["resolution_status"] or "open"
-
-            base = CATEGORY_SCORES.get(category, -0.20)
-            base += PRIORITY_MODIFIERS.get(priority, 0.0)
-            base += RESOLUTION_MODIFIERS.get(resolution, 0.0)
-            base += self._keyword_adjustment(txt)
-            score = round(max(-1.0, min(1.0, base)), 4)
-
-            # Topics: ticket category first, then keyword matches
-            topics = [category] if category else []
-            topics.extend(self._extract_topics(txt))
-            topics = list(dict.fromkeys(topics))[:5]  # dedupe, max 5
-
-            rows.append({
-                "document_id": r["ticket_id"],
-                "document_type": "ticket",
-                "customer_id": r["customer_id"],
-                "sentiment_score": score,
-                "sentiment_label": _score_to_label(score),
-                "emotions": json.dumps(self._extract_emotions(txt, score)),
-                "topics": json.dumps(topics),
-                "summary": txt[:200],
-            })
-        return pd.DataFrame(rows)
-
-    # Text analysis helpers
-
-    @staticmethod
-    def _keyword_adjustment(text: str) -> float:
-        """Score adjustment from positive/negative keyword presence.
-        Returns value in [-0.15, +0.15]."""
-        words = set(re.findall(r"\b\w+\b", text.lower()))
-        pos = len(words & POSITIVE_WORDS)
-        neg = len(words & NEGATIVE_WORDS)
-        return max(-0.15, min(0.15, (pos - neg) * 0.05))
-
-    @staticmethod
-    def _extract_topics(text: str) -> List[str]:
-        """Match text against topic taxonomy. Returns up to 3 topics."""
-        text_lower = text.lower()
-        matched = []
-        for topic, keywords in TOPIC_KEYWORDS.items():
-            if any(kw in text_lower for kw in keywords):
-                matched.append(topic)
-        return matched[:3]
-
-    @staticmethod
-    def _extract_emotions(text: str, score: float) -> List[str]:
-        """Detect emotions from keywords, with score-based fallback."""
-        text_lower = text.lower()
-        emotions = []
-        for emotion, keywords in EMOTION_KEYWORDS.items():
-            if any(kw in text_lower for kw in keywords):
-                emotions.append(emotion)
-        # Fallback: infer from score when no keywords matched
-        if not emotions:
-            if score > 0.3:
-                emotions = ["satisfaction"]
-            elif score < -0.3:
-                emotions = ["frustration"]
-            else:
-                emotions = ["indifference"]
-        return emotions[:3]
-
-    # Customer-level aggregation
+        for r in df.itertuples(index=False):
+            txt = r.text or ""
+            category = r.category or ""
+            score = _clamp(
+                CATEGORY_SCORES.get(category, -0.20)
+                + PRIORITY_MODIFIERS.get(r.priority or "medium", 0.0)
+                + RESOLUTION_MODIFIERS.get(r.resolution_status or "open", 0.0)
+                + _keyword_adjustment(txt)
+            )
+            # The ticket's own category leads, followed by keyword matches.
+            candidates = [category, *_extract_topics(txt)] if category else _extract_topics(txt)
+            topics = list(dict.fromkeys(candidates))[:5]
+            rows.append(_result_row(r.ticket_id, "ticket", r.customer_id, score, topics, txt))
+        return pd.DataFrame(rows, columns=RESULT_COLUMNS)
 
     def _update_customer_aggregates(
-        self,
-        results: pd.DataFrame,
-        feedback: pd.DataFrame,
-        db,
-        engine,
+        self, results: pd.DataFrame, feedback: pd.DataFrame, db,
     ) -> Dict[str, int]:
-        """Compute avg_sentiment and nps_score per customer, write to customer_features."""
+        """Write each customer's average sentiment and latest NPS rating to
+        customer_features."""
+        avg_sentiment = results.groupby("customer_id")["sentiment_score"].mean().round(4)
 
-        # Average sentiment across all documents per customer
-        cust_sentiment = (
-            results.groupby("customer_id")["sentiment_score"]
-            .mean()
-            .round(4)
-            .reset_index()
-            .rename(columns={"sentiment_score": "avg_sentiment"})
+        nps = feedback[(feedback["channel"] == "nps_survey") & feedback["rating"].notna()]
+        latest_nps = nps.sort_values("submitted_at").groupby("customer_id")["rating"].last()
+
+        # executemany: one statement per column, not one round-trip per customer.
+        updates = (
+            ("avg_sentiment", [
+                {"value": float(score), "cid": cid} for cid, score in avg_sentiment.items()
+            ]),
+            ("nps_score", [
+                {"value": int(rating), "cid": cid} for cid, rating in latest_nps.items()
+            ]),
         )
+        for column, params in updates:
+            if params:
+                db.execute(
+                    text(
+                        f"UPDATE customer_features SET {column} = :value "
+                        "WHERE customer_id = :cid"
+                    ),
+                    params,
+                )
 
-        # NPS: most recent NPS survey rating per customer
-        nps_data = feedback[feedback["channel"] == "nps_survey"].copy()
-        if not nps_data.empty:
-            nps_data = nps_data.sort_values("submitted_at")
-            nps_per_cust = (
-                nps_data.groupby("customer_id")["rating"]
-                .last()
-                .reset_index()
-                .rename(columns={"rating": "nps_score"})
-            )
-        else:
-            nps_per_cust = pd.DataFrame(columns=["customer_id", "nps_score"])
-
-        # Write avg_sentiment and nps_score as batched executemany updates —
-        # one statement per table instead of one round-trip per customer.
-        sentiment_params = [
-            {"score": float(row["avg_sentiment"]), "cid": row["customer_id"]}
-            for _, row in cust_sentiment.iterrows()
-        ]
-        sentiment_count = len(sentiment_params)
-        if sentiment_params:
-            db.execute(
-                text(
-                    "UPDATE customer_features "
-                    "SET avg_sentiment = :score "
-                    "WHERE customer_id = :cid"
-                ),
-                sentiment_params,
-            )
-
-        nps_params = [
-            {"nps": int(row["nps_score"]), "cid": row["customer_id"]}
-            for _, row in nps_per_cust.iterrows()
-        ]
-        nps_count = len(nps_params)
-        if nps_params:
-            db.execute(
-                text(
-                    "UPDATE customer_features "
-                    "SET nps_score = :nps "
-                    "WHERE customer_id = :cid"
-                ),
-                nps_params,
-            )
-
-        self._logger.info(
-            "customer_aggregates_updated",
-            with_sentiment=sentiment_count,
-            with_nps=nps_count,
-        )
-        return {"with_sentiment": sentiment_count, "with_nps": nps_count}
+        counts = {"with_sentiment": len(avg_sentiment), "with_nps": len(latest_nps)}
+        self._logger.info("customer_aggregates_updated", **counts)
+        return counts
 
     def validate_output(
         self, output: Dict[str, Any]
@@ -320,9 +243,77 @@ class SentimentAgent(BaseAgent):
 
         return (len(errors) == 0, errors)
 
+
+
+RESULT_COLUMNS = [
+    "document_id", "document_type", "customer_id", "sentiment_score",
+    "sentiment_label", "emotions", "topics", "summary",
+]
+
+
+def _result_row(
+    document_id: str, document_type: str, customer_id: str,
+    score: float, topics: List[str], text_value: str,
+) -> Dict[str, Any]:
+    return {
+        "document_id": document_id,
+        "document_type": document_type,
+        "customer_id": customer_id,
+        "sentiment_score": score,
+        "sentiment_label": _score_to_label(score),
+        "emotions": _extract_emotions(text_value, score),
+        "topics": topics,
+        "summary": text_value[:200],
+    }
+
+
+def _clamp(score: float) -> float:
+    return round(max(-1.0, min(1.0, score)), 4)
+
+
+def _rating_score(rating) -> float:
+    """Map a 1-10 rating linearly onto [-1, 1] (5.5 is neutral).
+
+    A missing rating contributes nothing, leaving the text to decide. Without
+    this guard NaN slipped through the clamp and came out as a perfect +1.0.
+    """
+    if pd.isna(rating):
+        return 0.0
+    return (float(rating) - 5.5) / 4.5
+
+
+def _keyword_adjustment(text_value: str) -> float:
+    """Net positive-minus-negative keyword count, scaled into [-0.15, 0.15]."""
+    words = set(re.findall(r"\b\w+\b", text_value.lower()))
+    net = len(words & POSITIVE_WORDS) - len(words & NEGATIVE_WORDS)
+    return max(-0.15, min(0.15, net * 0.05))
+
+
+def _matching_labels(text_value: str, patterns: Dict[str, re.Pattern]) -> List[str]:
+    lowered = text_value.lower()
+    return [label for label, pattern in patterns.items() if pattern.search(lowered)]
+
+
+def _extract_topics(text_value: str) -> List[str]:
+    """Up to three taxonomy topics mentioned in the text."""
+    return _matching_labels(text_value, TOPIC_PATTERNS)[:3]
+
+
+def _extract_emotions(text_value: str, score: float) -> List[str]:
+    """Up to three emotions from keywords, or one inferred from the score."""
+    emotions = _matching_labels(text_value, EMOTION_PATTERNS)
+    if emotions:
+        return emotions[:3]
+    if score > 0.3:
+        return ["satisfaction"]
+    if score < -0.3:
+        return ["frustration"]
+    return ["indifference"]
+
+
 def _score_to_label(score: float) -> str:
     if score < NEGATIVE_THRESHOLD:
         return "negative"
-    elif score > POSITIVE_THRESHOLD:
+    if score > POSITIVE_THRESHOLD:
         return "positive"
     return "neutral"

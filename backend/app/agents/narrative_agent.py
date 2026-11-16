@@ -1,12 +1,13 @@
 """Generate executive summaries from aggregated workspace metrics."""
 
 from typing import Any, Dict, List, Tuple
+
 from app.agents.base import BaseAgent
 from app.agents.narrative.definitions import NARRATIVE_VERSION, SECTIONS
-from app.db.outputs import replace_output
-from app.agents.narrative.metrics import _aggregate_metrics
 from app.agents.narrative.insights import _generate_insights
+from app.agents.narrative.metrics import _aggregate_metrics
 from app.agents.narrative.sections import _assemble_sections
+from app.db.outputs import replace_output
 
 
 class NarrativeAgent(BaseAgent):
@@ -16,9 +17,7 @@ class NarrativeAgent(BaseAgent):
         return "narrative"
 
     def run(self, db) -> Dict[str, Any]:
-        engine = db.get_bind()
-
-        stats = _aggregate_metrics(engine)
+        stats = _aggregate_metrics(db.connection())
 
         if stats["total_customers"] == 0:
             return {

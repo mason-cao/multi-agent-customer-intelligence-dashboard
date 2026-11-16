@@ -117,7 +117,8 @@ INTENT_REGISTRY: List[Dict[str, Any]] = [
     },
     {
         "intent": "sentiment_by_segment",
-        "kw": [("sentiment", 2), ("segment", 2), ("feel", 1), ("mood", 1), ("happy", 1)],
+        "kw": [("sentiment", 2), ("segment", 2), ("satisfaction", 2), ("satisfied", 2),
+               ("feel", 1), ("mood", 1), ("happy", 1)],
         "description": "Average sentiment per customer segment",
         "result_kind": "distribution",
         "label": "Sentiment by segment",
@@ -180,11 +181,26 @@ UNSUPPORTED_FOLLOWUPS = [
 
 MIN_INTENT_SCORE = 1
 
+
+def _phrase_pattern(phrase: str) -> re.Pattern:
+    """Match a keyword at the start of a word, so "segment" still covers
+    "segments" but "top" no longer fires inside "stop" or "action" inside
+    "satisfaction"."""
+    return re.compile(r"\b" + re.escape(phrase))
+
+
+_INTENT_PATTERNS = [
+    (entry, [(_phrase_pattern(phrase), weight) for phrase, weight in entry["kw"]])
+    for entry in INTENT_REGISTRY
+]
+
 SUPPORTED_DESCRIPTIONS = [entry["description"] for entry in INTENT_REGISTRY]
+
 
 def _normalize(question: str) -> str:
     """Lowercase and replace non-alphanumeric runs with single spaces."""
     return re.sub(r"[^a-z0-9]+", " ", question.lower()).strip()
+
 
 def build_suggestions() -> List[Dict[str, str]]:
     """Guided prompt suggestions derived from the intent registry."""
@@ -192,6 +208,7 @@ def build_suggestions() -> List[Dict[str, str]]:
         {"intent": e["intent"], "label": e["label"], "example": e["example"]}
         for e in INTENT_REGISTRY
     ]
+
 
 def _extract_lookup_term(question: str) -> str:
     """Pull a likely customer name / company / id out of a lookup question."""
@@ -209,6 +226,7 @@ def _extract_lookup_term(question: str) -> str:
     term = re.sub(r"^(customer|client|account)\s+", "", term, flags=re.I).strip()
     term = re.sub(r"\s+(please|now|today|thanks|thank you).*$", "", term, flags=re.I).strip()
     return term
+
 
 def extract_params(question: str, intent: str) -> Dict[str, Any]:
     """Extract safe, bound parameters from a question for the matched intent.
@@ -229,6 +247,7 @@ def extract_params(question: str, intent: str) -> Dict[str, Any]:
             params["query"] = term
     return params
 
+
 def _sanitize_params(raw: Any) -> Dict[str, Any]:
     """Whitelist params returned by LLM routing down to safe scalar types,
     so a model can never smuggle anything into a handler beyond limit/query."""
@@ -245,14 +264,14 @@ def _sanitize_params(raw: Any) -> Dict[str, Any]:
         params["query"] = query.strip()[:80]
     return params
 
+
 def classify_intent(question: str) -> Tuple[str, str]:
     """
     Classify a question into a supported intent via keyword scoring.
 
     Each intent's score is the sum of the weights of its keyword phrases that
-    appear in the normalized question; the highest-scoring intent wins, with
-    registry order breaking ties (earlier entries win). This makes rewordings
-    resolve to the best match rather than the first regex hit.
+    appear (at a word start) in the normalized question; the highest-scoring
+    intent wins, with registry order breaking ties (earlier entries win).
 
     Returns (intent_name, intent_description), or ("unsupported", ...) when no
     intent clears MIN_INTENT_SCORE.
@@ -262,8 +281,8 @@ def classify_intent(question: str) -> Tuple[str, str]:
     best_intent: Optional[str] = None
     best_score = 0
     best_desc = ""
-    for entry in INTENT_REGISTRY:
-        score = sum(weight for phrase, weight in entry["kw"] if phrase in q)
+    for entry, patterns in _INTENT_PATTERNS:
+        score = sum(weight for pattern, weight in patterns if pattern.search(q))
         if score > best_score:
             best_score = score
             best_intent = entry["intent"]

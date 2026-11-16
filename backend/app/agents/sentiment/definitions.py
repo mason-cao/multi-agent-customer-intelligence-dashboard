@@ -116,6 +116,13 @@ RESOLUTION_MODIFIERS = {
     "escalated": -0.10,
 }
 
+# Label boundaries for a single document, and for the workspace-wide average.
 NEGATIVE_THRESHOLD = -0.20
-
 POSITIVE_THRESHOLD = 0.20
+
+# Boundaries for one customer's average across their documents. Averaging
+# pulls scores toward zero, so customer-level rules use a narrower band.
+# Recommendation rules, the narrative, audit checks, and query handlers all
+# read these, so they cannot drift apart.
+CUSTOMER_NEGATIVE_SENTIMENT = -0.15
+CUSTOMER_POSITIVE_SENTIMENT = 0.15

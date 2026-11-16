@@ -1,8 +1,15 @@
 """Churn scoring and explanations."""
 
 from typing import Any, Dict, List
+
 import numpy as np
-from app.agents.churn.definitions import MODEL_FEATURES, FEATURE_DISPLAY_NAMES, RISK_DESCRIPTORS, TIER_PERCENTILE_BREAKS
+
+from app.agents.churn.definitions import (
+    FEATURE_DISPLAY_NAMES,
+    MODEL_FEATURES,
+    RISK_DESCRIPTORS,
+    TIER_PERCENTILE_BREAKS,
+)
 
 
 def _assign_tiers_by_rank(probabilities: np.ndarray) -> np.ndarray:
@@ -27,6 +34,7 @@ def _assign_tiers_by_rank(probabilities: np.ndarray) -> np.ndarray:
         tiers[mask & unassigned] = tier_name
 
     return tiers
+
 
 def _top_shap_factors(
     shap_row: np.ndarray, feature_row: np.ndarray, top_n: int = 3
@@ -53,6 +61,7 @@ def _top_shap_factors(
 
     return factors
 
+
 def _fmt_factor(f: Dict[str, Any]) -> str:
     """Format a SHAP factor with its numeric value for specificity."""
     name = f.get("feature", "")
@@ -74,6 +83,7 @@ def _fmt_factor(f: Dict[str, Any]) -> str:
         val_str = f"{value:.1f}"
 
     return f"{descriptor} ({val_str})"
+
 
 def _generate_explanation(
     prob: float, tier: str, factors: List[Dict[str, Any]]
@@ -101,6 +111,7 @@ def _generate_explanation(
 
     prot_text = _join_natural([_fmt_factor(f) for f in protective])
     return f"Risk mitigated by {prot_text}."
+
 
 def _join_natural(items: List[str]) -> str:
     """Join a list with commas and 'and' for the last item."""

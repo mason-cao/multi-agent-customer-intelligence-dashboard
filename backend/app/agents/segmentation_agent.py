@@ -1,13 +1,24 @@
-"""Segmentation pipeline stage."""
+"""SegmentationAgent: rule-based value segments with a stated reason per customer.
+
+Thresholds are percentiles of the workspace's own feature distribution, so the
+same rules produce sensible segments at any company size.
+"""
 
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Tuple
+
 import numpy as np
 import pandas as pd
 from sqlalchemy import text
+
 from app.agents.base import BaseAgent
+from app.agents.segmentation.definitions import (
+    FEATURE_COLS,
+    SEGMENT_BY_CODE,
+    SEGMENTATION_VERSION,
+    SEGMENTS,
+)
 from app.db.outputs import replace_output
-from app.agents.segmentation.definitions import SEGMENTATION_VERSION, SEGMENTS, SEGMENT_BY_CODE, FEATURE_COLS
 
 
 class SegmentationAgent(BaseAgent):
@@ -17,11 +28,9 @@ class SegmentationAgent(BaseAgent):
         return "segmentation"
 
     def run(self, db) -> Dict[str, Any]:
-        engine = db.get_bind()
-
         df = pd.read_sql(
             text("SELECT " + ", ".join(FEATURE_COLS) + " FROM customer_features"),
-            engine,
+            db.connection(),
         )
         self._logger.info("loaded_features", rows=len(df))
 
@@ -135,6 +144,7 @@ def _compute_thresholds(df: pd.DataFrame) -> Dict[str, float]:
         "order_count_p50": float(df["order_count"].quantile(0.50)),
     }
 
+
 def _assign_segments(
     df: pd.DataFrame, t: Dict[str, float]
 ) -> np.ndarray:
@@ -165,6 +175,7 @@ def _assign_segments(
 
     return np.select(conditions, choices, default="dormant")
 
+
 def _build_output(
     df: pd.DataFrame, thresholds: Dict[str, float]
 ) -> pd.DataFrame:
@@ -172,7 +183,7 @@ def _build_output(
     now = datetime.now(timezone.utc).isoformat()
     rows: List[Dict[str, Any]] = []
 
-    for _, row in df.iterrows():
+    for row in df.to_dict("records"):
         code = row["segment_code"]
         seg = SEGMENT_BY_CODE[code]
         reason = _explain_assignment(row, code, thresholds)
@@ -192,8 +203,9 @@ def _build_output(
 
     return pd.DataFrame(rows)
 
+
 def _explain_assignment(
-    row: pd.Series, code: str, thresholds: Dict[str, float]
+    row: Dict[str, Any], code: str, thresholds: Dict[str, float]
 ) -> str:
     """Generate a human-readable reason for this customer's segment."""
     rev = row["total_revenue"]

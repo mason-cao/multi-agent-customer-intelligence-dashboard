@@ -1,40 +1,40 @@
-import uuid
-from datetime import datetime
+"""Constants and shared helpers for synthetic dataset generation."""
 
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import datetime
+from typing import TYPE_CHECKING, Any, NamedTuple
+
+if TYPE_CHECKING:
+    # Type-only: the scenario catalog imports this module's constants at API
+    # startup, which should not drag in the numeric stack.
+    import numpy as np
+    import pandas as pd
 
 START_DATE = datetime(2024, 7, 1)
-
 END_DATE = datetime(2025, 12, 31)
 
 NUM_CUSTOMERS = 5000
-
 CHURN_RATE = 0.15
 
 INDUSTRIES = [
     "Technology", "Healthcare", "Finance", "Retail",
     "Manufacturing", "Education", "Media", "Logistics",
 ]
-
 COMPANY_SIZES = ["startup", "smb", "mid_market", "enterprise"]
-
 COMPANY_SIZE_WEIGHTS = [0.30, 0.30, 0.25, 0.15]
-
 PLAN_TIERS = ["free", "starter", "professional", "enterprise"]
-
 PLAN_TIER_WEIGHTS = [0.10, 0.30, 0.35, 0.25]
-
 REGIONS = ["north_america", "europe", "apac", "latam"]
-
 REGION_WEIGHTS = [0.45, 0.25, 0.20, 0.10]
-
 CHANNELS = ["organic", "paid_search", "referral", "partner", "content"]
-
 CHANNEL_WEIGHTS = [0.25, 0.25, 0.20, 0.15, 0.15]
 
 MRR_BY_TIER = {"free": 0, "starter": 49, "professional": 149, "enterprise": 499}
 
 EVENT_TYPES = ["login", "feature_use", "page_view", "export", "invite_user", "api_call"]
-
+EVENT_TYPE_WEIGHTS = [0.30, 0.25, 0.20, 0.10, 0.08, 0.07]
 FEATURES = [
     "dashboard", "reports", "integrations", "api", "automations",
     "collaboration", "analytics", "export", "admin", "billing",
@@ -44,11 +44,9 @@ TICKET_CATEGORIES = [
     "billing", "technical", "feature_request", "bug_report",
     "onboarding", "cancellation",
 ]
-
 FEEDBACK_CHANNELS = ["nps_survey", "csat_survey", "in_app", "email", "review_site"]
 
 OUTAGE_START = datetime(2024, 8, 15)
-
 OUTAGE_END = datetime(2024, 9, 30)
 
 TICKET_TEMPLATES = {
@@ -124,5 +122,46 @@ FEEDBACK_TEMPLATES = {
     ],
 }
 
-def uid() -> str:
-    return str(uuid.uuid4())
+
+DATE_FORMAT = "%Y-%m-%d"
+TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%S"
+
+
+def uids(rng: np.random.Generator, count: int) -> list[str]:
+    """Opaque 128-bit ids in UUID layout, drawn from the dataset's generator.
+
+    uuid4() ignored the seed, so two runs with the same seed produced the same
+    customers under different ids. Drawing ids from `rng` makes a seeded
+    dataset reproducible end to end.
+    """
+    raw = rng.bytes(16 * count).hex()
+    return [
+        f"{raw[i:i + 8]}-{raw[i + 8:i + 12]}-{raw[i + 12:i + 16]}-{raw[i + 16:i + 20]}-{raw[i + 20:i + 32]}"
+        for i in range(0, 32 * count, 32)
+    ]
+
+
+def uid(rng: np.random.Generator) -> str:
+    return uids(rng, 1)[0]
+
+
+class Lifetime(NamedTuple):
+    """The span over which a customer can generate activity."""
+
+    customer: dict[str, Any]
+    signup: datetime
+    end: datetime
+    active_days: int
+    is_churned: bool
+
+
+def iter_lifetimes(customers: pd.DataFrame) -> Iterator[Lifetime]:
+    """Yield each customer with at least one active day, signup to churn (or
+    to the end of the data window for retained customers)."""
+    for customer in customers.to_dict("records"):
+        signup = datetime.strptime(customer["signup_date"], DATE_FORMAT)
+        is_churned = bool(customer["is_churned"])
+        end = datetime.strptime(customer["churned_date"], DATE_FORMAT) if is_churned else END_DATE
+        active_days = (end - signup).days
+        if active_days >= 1:
+            yield Lifetime(customer, signup, end, active_days, is_churned)

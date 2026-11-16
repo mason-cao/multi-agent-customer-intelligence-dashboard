@@ -1,6 +1,7 @@
 """Read-only summary query handlers with bound parameters."""
 
 from typing import Any, Dict, List, Optional
+
 import pandas as pd
 from sqlalchemy import text
 
@@ -11,6 +12,7 @@ def _format_segments(segments: List[Dict]) -> str:
     for s in segments:
         parts.append(f"{s['segment_name']} ({s['cnt']})")
     return ", ".join(parts)
+
 
 def _handle_customer_summary(engine, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Aggregated intelligence summary across all outputs."""

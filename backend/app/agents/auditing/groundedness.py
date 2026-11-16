@@ -2,9 +2,14 @@
 
 import json
 from typing import Any, Dict, List
+
 import pandas as pd
 from sqlalchemy import text
+
 from app.agents.auditing.results import _make_result, unavailable_result
+
+# The narrative stores its average rounded to three decimals.
+SENTIMENT_ROUNDING_TOLERANCE = 0.005
 
 
 def _check_groundedness(engine, now: str) -> List[Dict[str, Any]]:
@@ -107,8 +112,7 @@ def _check_groundedness(engine, now: str) -> List[Dict[str, Any]]:
                         text("SELECT AVG(sentiment_score) as avg FROM sentiment_results"),
                         engine,
                     )["avg"].iloc[0]
-                    # Allow 0.05 tolerance for rounding
-                    ok = abs(float(claimed_avg) - float(actual)) < 0.05
+                    ok = abs(float(claimed_avg) - float(actual)) < SENTIMENT_ROUNDING_TOLERANCE
                     results.append(_make_result(
                         check_category="groundedness",
                         check_name="narrative_sentiment_avg_matches",

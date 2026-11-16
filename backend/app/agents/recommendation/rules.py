@@ -5,7 +5,17 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
-from app.agents.recommendation.definitions import RECOMMENDATION_VERSION, ACTION_CATALOG, RETENTION_ACTIONS, GROWTH_ACTIONS
+
+from app.agents.recommendation.definitions import (
+    ACTION_CATALOG,
+    GROWTH_ACTIONS,
+    RECOMMENDATION_VERSION,
+    RETENTION_ACTIONS,
+)
+from app.agents.sentiment.definitions import (
+    CUSTOMER_NEGATIVE_SENTIMENT,
+    CUSTOMER_POSITIVE_SENTIMENT,
+)
 
 
 def _compute_thresholds(df: pd.DataFrame) -> Dict[str, float]:
@@ -19,9 +29,10 @@ def _compute_thresholds(df: pd.DataFrame) -> Dict[str, float]:
         "engagement_p30": float(df["engagement_score"].quantile(0.30)),
         "support_p80": float(df["support_ticket_count_30d"].quantile(0.80)),
         "support_p50": float(df["support_ticket_count_30d"].quantile(0.50)),
-        "sentiment_pos": 0.15,
-        "sentiment_neg": -0.15,
+        "sentiment_pos": CUSTOMER_POSITIVE_SENTIMENT,
+        "sentiment_neg": CUSTOMER_NEGATIVE_SENTIMENT,
     }
+
 
 def _add_derived_columns(
     df: pd.DataFrame, t: Dict[str, float]
@@ -78,6 +89,7 @@ def _add_derived_columns(
 
     return df
 
+
 def _evaluate_all(
     df: pd.DataFrame, thresholds: Dict[str, float], top_plan: str
 ) -> pd.DataFrame:
@@ -85,7 +97,9 @@ def _evaluate_all(
     now = datetime.now(timezone.utc).isoformat()
     rows: List[Dict[str, Any]] = []
 
-    for _, r in df.iterrows():
+    # Plain dicts: the rules only index by column name, and building a Series
+    # per row (iterrows) costs an order of magnitude more.
+    for r in df.to_dict("records"):
         action_code, primary, secondary = _evaluate_rules(r, top_plan)
         action = ACTION_CATALOG[action_code]
         urgency = _compute_urgency(r, action_code)
@@ -113,8 +127,9 @@ def _evaluate_all(
 
     return pd.DataFrame(rows)
 
+
 def _evaluate_rules(
-    r: pd.Series, top_plan: str
+    r: Dict[str, Any], top_plan: str
 ) -> Tuple[str, str, Optional[str]]:
     """Evaluate the priority-ordered rule cascade for one customer.
 
@@ -217,7 +232,8 @@ def _evaluate_rules(
         f"Sentiment at {sentiment_str}, engagement at {r['engagement_score']:.2f}",
     )
 
-def _compute_urgency(r: pd.Series, action_code: str) -> float:
+
+def _compute_urgency(r: Dict[str, Any], action_code: str) -> float:
     """Compute a 0-100 urgency score from weighted customer signals.
 
     Components:
@@ -257,8 +273,9 @@ def _compute_urgency(r: pd.Series, action_code: str) -> float:
 
     return raw
 
+
 def _compute_confidence(
-    r: pd.Series, action_code: str, t: Dict[str, float]
+    r: Dict[str, Any], action_code: str, t: Dict[str, float]
 ) -> str:
     """Assess confidence by counting how many signals support the action.
 
@@ -299,6 +316,7 @@ def _compute_confidence(
 
     # monitor_only
     return "medium"
+
 
 def _build_reasoning(
     action_label: str, primary: str, secondary: Optional[str]

@@ -1,6 +1,7 @@
 """Read-only segments query handlers with bound parameters."""
 
 from typing import Any, Dict, Optional
+
 import pandas as pd
 from sqlalchemy import text
 
@@ -41,6 +42,7 @@ def _handle_churn_by_segment(engine, params: Optional[Dict[str, Any]] = None) ->
         "row_count": len(rows),
     }
 
+
 def _handle_sentiment_by_segment(engine, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Avg sentiment per segment."""
     df = pd.read_sql(
@@ -70,6 +72,7 @@ def _handle_sentiment_by_segment(engine, params: Optional[Dict[str, Any]] = None
         "source_tables": "customer_segments,sentiment_results",
         "row_count": len(rows),
     }
+
 
 def _handle_segment_overview(engine, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Segment sizes with key metrics."""
@@ -105,6 +108,7 @@ def _handle_segment_overview(engine, params: Optional[Dict[str, Any]] = None) ->
         "source_tables": "customer_segments,customer_features,churn_predictions",
         "row_count": len(rows),
     }
+
 
 def _handle_revenue_by_segment(engine, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Total and average revenue per customer segment, highest total first."""

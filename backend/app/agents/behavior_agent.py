@@ -1,13 +1,7 @@
-"""
-BehaviorAgent — computes per-customer behavioral feature vectors.
+"""BehaviorAgent: one feature row per customer in customer_features.
 
-This is a deterministic agent (pure Python/Pandas, no LLM calls).
-It reads raw events, orders, tickets, and customer records, computes
-engagement metrics, and populates the customer_features table.
-
-Inputs:  behavior_events, orders, support_tickets, customers
-Outputs: customer_features (5,000 rows)
-Phase:   1 (no agent dependencies)
+Deterministic (SQL + pandas, no LLM). Reads behavior_events, orders,
+support_tickets, and customers; has no upstream agent dependencies.
 """
 
 from datetime import datetime, timezone
@@ -19,16 +13,41 @@ from sqlalchemy import text
 from app.agents.base import BaseAgent
 from app.db.outputs import replace_output
 from app.services.feature_engine import (
-    compute_activity_features,
-    compute_engagement_features,
-    compute_login_features,
+    compute_event_features,
+    compute_login_trend,
     compute_revenue_features,
     compute_support_features,
     compute_tenure_features,
 )
 
 # Bump when features, weights, or computation logic changes.
-BEHAVIOR_VERSION = "features-v2"
+BEHAVIOR_VERSION = "features-v3"
+
+# Value for customers with no source rows behind a feature. last_active_at
+# stays NULL: there is no honest timestamp for a customer with no events.
+FEATURE_DEFAULTS = {
+    "login_frequency_7d": 0,
+    "login_frequency_30d": 0,
+    "feature_usage_breadth": 0,
+    "session_duration_avg": 0.0,
+    "trend_direction": "stable",
+    "total_revenue": 0.0,
+    "order_count": 0,
+    "days_since_last_order": 999,
+    "avg_order_value": 0.0,
+    "support_ticket_count_30d": 0,
+    "avg_resolution_hours": 0.0,
+    "total_event_count": 0,
+    "tenure_days": 0,
+}
+
+INTEGER_FEATURES = [
+    "login_frequency_7d", "login_frequency_30d", "feature_usage_breadth",
+    "order_count", "days_since_last_order", "support_ticket_count_30d",
+    "total_event_count", "tenure_days",
+]
+
+TREND_SCORES = {"increasing": 1.0, "stable": 0.5, "declining": 0.0}
 
 
 class BehaviorAgent(BaseAgent):
@@ -38,109 +57,48 @@ class BehaviorAgent(BaseAgent):
         return "behavior"
 
     def run(self, db) -> Dict[str, Any]:
-        engine = db.get_bind()
-        self._logger.info("computing_features")
+        conn = db.connection()
 
-        customers = pd.read_sql(
-            text("SELECT customer_id FROM customers"), engine
-        )
-        self._logger.info("customer_count", count=len(customers))
+        features = pd.read_sql(text("SELECT customer_id FROM customers"), conn)
+        customer_count = len(features)
+        self._logger.info("computing_features", customers=customer_count)
 
-        self._logger.info("computing_login_features")
-        logins = compute_login_features(engine)
+        for compute in (
+            compute_event_features,
+            compute_login_trend,
+            compute_revenue_features,
+            compute_support_features,
+            compute_tenure_features,
+        ):
+            features = features.merge(compute(conn), on="customer_id", how="left")
 
-        self._logger.info("computing_engagement_features")
-        engagement = compute_engagement_features(engine)
+        features = features.fillna(FEATURE_DEFAULTS)
+        features[INTEGER_FEATURES] = features[INTEGER_FEATURES].astype(int)
+        features["engagement_score"] = _engagement_score(features)
 
-        self._logger.info("computing_revenue_features")
-        revenue = compute_revenue_features(engine)
-
-        self._logger.info("computing_support_features")
-        support = compute_support_features(engine)
-
-        self._logger.info("computing_activity_features")
-        activity = compute_activity_features(engine)
-
-        self._logger.info("computing_tenure_features")
-        tenure = compute_tenure_features(engine)
-
-        features = customers.copy()
-        for df in [logins, engagement, revenue, support, activity, tenure]:
-            if not df.empty:
-                features = features.merge(df, on="customer_id", how="left")
-
-        fill_defaults = {
-            "login_frequency_7d": 0,
-            "login_frequency_30d": 0,
-            "feature_usage_breadth": 0,
-            "session_duration_avg": 0.0,
-            "trend_direction": "stable",
-            "total_revenue": 0.0,
-            "order_count": 0,
-            "days_since_last_order": 999,
-            "avg_order_value": 0.0,
-            "support_ticket_count_30d": 0,
-            "avg_resolution_hours": 0.0,
-            "total_event_count": 0,
-            "last_active_at": None,
-            "tenure_days": 0,
-        }
-        for col, default in fill_defaults.items():
-            if col in features.columns:
-                if default is not None:
-                    features[col] = features[col].fillna(default)
-            else:
-                features[col] = default
-
-        int_cols = [
-            "login_frequency_7d", "login_frequency_30d",
-            "feature_usage_breadth", "order_count",
-            "days_since_last_order", "support_ticket_count_30d",
-            "total_event_count", "tenure_days",
-        ]
-        for col in int_cols:
-            features[col] = features[col].astype(int)
-
-        features["engagement_score"] = self._compute_engagement_score(features)
-
-        # Placeholder columns for sentiment (populated by SentimentAgent later)
+        # SentimentAgent fills these in after it scores feedback and tickets.
         features["avg_sentiment"] = None
         features["nps_score"] = None
-
         features["computed_at"] = datetime.now(timezone.utc).isoformat()
 
-        # NOTE: This wipes avg_sentiment and nps_score set by SentimentAgent.
-        # The orchestrator must re-run Sentiment after Behavior whenever
-        # Behavior is re-executed.
-        self._logger.info("writing_features", rows=len(features))
         replace_output(db, "customer_features", features)
 
         summary = {
-            "avg_engagement_score": round(
-                features["engagement_score"].mean(), 4
-            ),
-            "trend_distribution": features["trend_direction"]
-            .value_counts()
-            .to_dict(),
-            "avg_login_30d": round(
-                features["login_frequency_30d"].mean(), 2
-            ),
-            "avg_revenue": round(features["total_revenue"].mean(), 2),
-            "avg_tenure_days": round(features["tenure_days"].mean(), 1),
-            "avg_total_events": round(
-                features["total_event_count"].mean(), 1
-            ),
-            "avg_resolution_hours": round(
-                features["avg_resolution_hours"].mean(), 2
-            ),
+            "behavior_version": BEHAVIOR_VERSION,
+            "avg_engagement_score": round(float(features["engagement_score"].mean()), 4),
+            "trend_distribution": features["trend_direction"].value_counts().to_dict(),
+            "avg_login_30d": round(float(features["login_frequency_30d"].mean()), 2),
+            "avg_revenue": round(float(features["total_revenue"].mean()), 2),
+            "avg_tenure_days": round(float(features["tenure_days"].mean()), 1),
+            "avg_total_events": round(float(features["total_event_count"].mean()), 1),
+            "avg_resolution_hours": round(float(features["avg_resolution_hours"].mean()), 2),
         }
-
         self._logger.info("behavior_complete", summary=summary)
 
         return {
             "status": "completed",
             "rows_affected": len(features),
-            "input_count": len(customers),
+            "input_count": customer_count,
             "tokens_used": 0,
             "model_used": None,
             "feature_summary": summary,
@@ -162,13 +120,9 @@ class BehaviorAgent(BaseAgent):
 
         avg_eng = summary.get("avg_engagement_score", -1)
         if not (0.0 <= avg_eng <= 1.0):
-            errors.append(
-                f"avg_engagement_score out of range [0,1]: {avg_eng}"
-            )
+            errors.append(f"avg_engagement_score out of range [0,1]: {avg_eng}")
 
-        trend_dist = summary.get("trend_distribution", {})
-        valid_trends = {"increasing", "stable", "declining"}
-        invalid = set(trend_dist.keys()) - valid_trends
+        invalid = set(summary.get("trend_distribution", {})) - set(TREND_SCORES)
         if invalid:
             errors.append(f"Invalid trend_direction values: {invalid}")
 
@@ -178,42 +132,22 @@ class BehaviorAgent(BaseAgent):
 
         return (len(errors) == 0, errors)
 
-    # Internal
 
-    @staticmethod
-    def _compute_engagement_score(df: pd.DataFrame) -> pd.Series:
-        """
-        Composite engagement score in [0, 1].
+def _min_max(series: pd.Series) -> pd.Series:
+    """Scale to [0, 1]; a constant column carries no signal, so it maps to 0.5."""
+    low, high = series.min(), series.max()
+    if high == low:
+        return pd.Series(0.5, index=series.index)
+    return (series - low) / (high - low)
 
-        Weights:
-            0.3 * normalized_login_frequency_30d
-            0.3 * normalized_feature_usage_breadth
-            0.2 * normalized_session_duration_avg
-            0.2 * normalized_trend_score
 
-        Each component is min-max normalized to [0, 1].
-        """
-
-        def _normalize(series: pd.Series) -> pd.Series:
-            mn, mx = series.min(), series.max()
-            if mx == mn:
-                return pd.Series(0.5, index=series.index)
-            return (series - mn) / (mx - mn)
-
-        n_login = _normalize(df["login_frequency_30d"].astype(float))
-        n_breadth = _normalize(df["feature_usage_breadth"].astype(float))
-        n_duration = _normalize(df["session_duration_avg"].astype(float))
-
-        # Encode trend as numeric: increasing=1, stable=0.5, declining=0
-        trend_map = {"increasing": 1.0, "stable": 0.5, "declining": 0.0}
-        n_trend = df["trend_direction"].map(trend_map).fillna(0.5)
-
-        score = (
-            0.3 * n_login
-            + 0.3 * n_breadth
-            + 0.2 * n_duration
-            + 0.2 * n_trend
-        )
-
-        # Clamp to [0, 1]
-        return score.clip(0.0, 1.0).round(4)
+def _engagement_score(features: pd.DataFrame) -> pd.Series:
+    """Weighted blend in [0, 1]: 30% logins, 30% feature breadth, 20% session
+    length, 20% login trend."""
+    score = (
+        0.3 * _min_max(features["login_frequency_30d"].astype(float))
+        + 0.3 * _min_max(features["feature_usage_breadth"].astype(float))
+        + 0.2 * _min_max(features["session_duration_avg"].astype(float))
+        + 0.2 * features["trend_direction"].map(TREND_SCORES).fillna(0.5)
+    )
+    return score.clip(0.0, 1.0).round(4)

@@ -3,10 +3,10 @@ from sqlalchemy import case, desc, func, select
 from sqlalchemy.orm import Session
 
 from app.db.database import get_db
-from app.utils.error_handling import handle_errors
 from app.models.agent_run import AgentRun
 from app.models.audit_result import AuditResult
 from app.schemas.agent import AgentsSummaryResponse
+from app.utils.error_handling import handle_errors
 
 router = APIRouter(prefix="/api/agents", tags=["agents"])
 

@@ -1,7 +1,5 @@
 """Churn configuration shared by computation and validation."""
 
-from datetime import datetime
-
 
 SCORING_VERSION = "gb-v1"
 
@@ -81,4 +79,7 @@ MODEL_PARAMS = {
     "random_state": 42,
 }
 
-REFERENCE_DATE = datetime(2025, 12, 31)
+CV_FOLDS = 5
+
+# Renewal horizon assumed for customers with no subscription on record.
+DEFAULT_DAYS_UNTIL_RENEWAL = 180
