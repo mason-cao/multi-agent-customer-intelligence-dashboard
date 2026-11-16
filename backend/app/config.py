@@ -7,7 +7,9 @@ class Settings(BaseSettings):
     admin_api_token: str = ""
     anthropic_api_key: str = ""
     openai_api_key: str = ""
-    database_url: str = "sqlite:///data/nexus.db"
+    # Model used for LLM query routing when the matching key is set.
+    anthropic_model: str = "claude-sonnet-5-5"
+    openai_model: str = "gpt-4o-mini"
     app_env: str = "development"
     log_level: str = "INFO"
     max_workspaces: int = 25

@@ -5,9 +5,9 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.db.database import get_db
+from app.schemas.query import QueryRequest, QueryResultItem, QuerySuggestion
 from app.utils.error_handling import handle_errors
 from app.utils.privacy import text_log_metadata
-from app.schemas.query import QueryRequest, QueryResultItem, QuerySuggestion
 
 logger = structlog.get_logger(__name__)
 
@@ -19,16 +19,17 @@ router = APIRouter(prefix="/api/query", tags=["query"])
 def submit_query(body: QueryRequest, db: Session = Depends(get_db)):
     """Submit a natural language question to the QueryAgent."""
     logger.info("submit_query", **text_log_metadata(body.question))
+    # Imported on first use: the agent pulls in pandas, which the API process
+    # does not need just to boot.
     from app.agents.query_agent import QueryAgent
-    from app.services.llm_client import LLMClient
+    from app.services.llm_client import get_llm_client
 
-    engine = db.get_bind()
-    agent = QueryAgent()
-    # Mock-first: with no API key LLMClient() runs in mock mode and route_query()
-    # is a no-op, so the deterministic engine fully answers. A real key adds
-    # whitelisted intent routing as a fallback only.
-    result = agent.answer_question(body.question, engine, llm_client=LLMClient())
-    return result
+    # Mock-first: with no API key the client is inert and the deterministic
+    # engine answers alone. A real key only adds whitelisted intent routing
+    # for questions the keyword matcher could not place.
+    return QueryAgent().answer_question(
+        body.question, db.get_bind(), llm_client=get_llm_client(),
+    )
 
 
 @router.get("/suggestions", response_model=List[QuerySuggestion])
