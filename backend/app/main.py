@@ -7,10 +7,7 @@ from fastapi.responses import JSONResponse
 
 import structlog
 
-from app.db.database import Base, engine
-from app.utils.logging import setup_logging
 from app.routes.agents import router as agents_router
-from app.routes.workspaces import router as workspaces_router
 from app.routes.churn import router as churn_router
 from app.routes.customers import router as customers_router
 from app.routes.overview import router as overview_router
@@ -18,6 +15,14 @@ from app.routes.query import router as query_router
 from app.routes.recommendations import router as recommendations_router
 from app.routes.segments import router as segments_router
 from app.routes.sentiment import router as sentiment_router
+from app.routes.workspaces import router as workspaces_router
+from app.services.workspace_manager import (
+    init_metadata_db,
+    mark_pruned_workspaces_failed,
+    prune_workspace_data_for_free_space,
+    reconcile_orphaned_workspaces,
+)
+from app.utils.logging import setup_logging
 
 logger = structlog.get_logger(__name__)
 
@@ -51,8 +56,8 @@ def parse_cors_origins(raw_origins: str) -> list[str]:
 async def lifespan(app: FastAPI):
     setup_logging()
 
-    from app.services.workspace_manager import prune_workspace_data_for_free_space
-
+    # Reclaim space before the first metadata write: on a full volume SQLite
+    # cannot even open the metadata database for writing.
     pruned_workspace_ids = prune_workspace_data_for_free_space()
     if pruned_workspace_ids:
         logger.warning(
@@ -61,16 +66,6 @@ async def lifespan(app: FastAPI):
             workspace_ids=pruned_workspace_ids,
         )
 
-    # Ensure all ORM-defined tables exist with proper constraints
-    import app.models  # noqa: F401 — register all models with Base
-    Base.metadata.create_all(bind=engine)
-
-    # Initialize workspace metadata database
-    from app.services.workspace_manager import (
-        init_metadata_db,
-        mark_pruned_workspaces_failed,
-        reconcile_orphaned_workspaces,
-    )
     init_metadata_db()
     marked_pruned = mark_pruned_workspaces_failed(pruned_workspace_ids)
     if marked_pruned:

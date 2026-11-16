@@ -15,24 +15,38 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from enum import Enum
 
-from sqlalchemy.orm import sessionmaker
+import structlog
+from sqlalchemy import text
 
 from app.config import settings
-from app.services.pipeline import AgentSpec, TOTAL_STAGES, execute_pipeline
 from app.db.workspace_db import (
     ensure_workspace_dirs,
     get_workspace_engine,
+    get_workspace_sessionmaker,
 )
+from app.models.workspace import Workspace
+from app.services.pipeline import TOTAL_STAGES, AgentSpec, execute_pipeline
 from app.services.workspace_manager import (
+    INITIAL_STAGE,
     get_workspace,
     prepare_for_regeneration,
     update_workspace_status,
 )
 
+logger = structlog.get_logger(__name__)
+
 _GENERATION_LOCK = threading.RLock()
 _ACTIVE_GENERATIONS: set[str] = set()
+
+# Progress labels for data stages 1-7. The frontend shows these by stage index
+# (components/generation/stages.ts); keep the two lists in the same order.
+DATA_STAGE_NAMES = (
+    "Customers", "Subscriptions", "Orders", "Events",
+    "Tickets", "Feedback", "Campaigns",
+)
 
 
 class GenerationStartStatus(str, Enum):
@@ -59,6 +73,33 @@ def generation_timeout_seconds(customer_count: int) -> int:
     plus ~0.25s per customer, so a 5k workspace gets ~30 minutes.
     """
     return max(900, 600 + int((customer_count or 0) * 0.25))
+
+
+def fail_if_generation_timed_out(ws: Workspace) -> Workspace:
+    """Fail a workspace whose generation has outlived its budget.
+
+    Called when a client polls progress. The worker checks its own deadline
+    only between stages, so a stage that hangs would otherwise leave the
+    workspace 'generating' forever.
+    """
+    if ws.status != "generating":
+        return ws
+
+    if not ws.generation_started_at:
+        reason = "Timeout: generation state is stale (missing start time)"
+    else:
+        # SQLite returns naive datetimes; they are stored as UTC.
+        started = ws.generation_started_at
+        if started.tzinfo is None:
+            started = started.replace(tzinfo=timezone.utc)
+        elapsed = (datetime.now(timezone.utc) - started).total_seconds()
+        limit = generation_timeout_seconds(ws.customer_count)
+        if elapsed <= limit:
+            return ws
+        reason = f"Timeout: generation exceeded {limit}s limit after {int(elapsed)}s"
+
+    logger.warning("generation_timed_out", workspace_id=ws.id, reason=reason)
+    return update_workspace_status(ws.id, "failed", error_message=reason) or ws
 
 
 def active_generation_count() -> int:
@@ -140,7 +181,7 @@ def start_generation(workspace_id: str) -> GenerationStartResult:
         else:
             update_workspace_status(
                 workspace_id, "generating",
-                current_stage="Initializing workspace",
+                current_stage=INITIAL_STAGE,
                 stage_index=0,
                 total_stages=TOTAL_STAGES,
             )
@@ -152,6 +193,7 @@ def start_generation(workspace_id: str) -> GenerationStartResult:
         )
         thread.start()
     except Exception as exc:
+        logger.exception("generation_start_failed", workspace_id=workspace_id)
         _release_generation_slot(workspace_id)
         update_workspace_status(workspace_id, "failed", error_message=str(exc))
         return GenerationStartResult(
@@ -189,28 +231,23 @@ def _run_generation(workspace_id: str):
         _check_timeout()
         ensure_workspace_dirs()
         ws_engine = get_workspace_engine(workspace_id)
-
-        # These labels are part of the frontend progress contract.
-        _DATA_STAGE_NAMES = {
-            1: "Customers",
-            2: "Subscriptions",
-            3: "Orders",
-            4: "Events",
-            5: "Tickets",
-            6: "Feedback",
-            7: "Campaigns",
-        }
+        logger.info(
+            "generation_started",
+            workspace_id=workspace_id,
+            customer_count=config.get("customer_count"),
+        )
 
         def on_data_stage(index, name):
             _check_timeout()
-            stage_label = _DATA_STAGE_NAMES.get(index, name)
             update_workspace_status(
                 workspace_id, "generating",
-                current_stage=stage_label,
+                current_stage=DATA_STAGE_NAMES[index - 1] if index <= len(DATA_STAGE_NAMES) else name,
                 stage_index=index,
                 total_stages=TOTAL_STAGES,
             )
 
+        # Imported on first use: this pulls in pandas, numpy, and Faker, which
+        # the API process does not need just to boot and serve requests.
         from app.services.data_generation.dataset import generate_dataset
 
         seed = config.get("seed")
@@ -229,7 +266,6 @@ def _run_generation(workspace_id: str):
 
         _write_workspace_context(ws_engine, config)
 
-        WsSession = sessionmaker(bind=ws_engine)
         warnings: list[str] = []
 
         def before_agent(spec: AgentSpec):
@@ -241,7 +277,10 @@ def _run_generation(workspace_id: str):
                 total_stages=TOTAL_STAGES,
             )
 
-        for outcome in execute_pipeline(WsSession, before_agent=before_agent):
+        pipeline = execute_pipeline(
+            get_workspace_sessionmaker(workspace_id), before_agent=before_agent,
+        )
+        for outcome in pipeline:
             if outcome.action == "fatal":
                 raise RuntimeError(outcome.message)
             if outcome.message:
@@ -256,19 +295,25 @@ def _run_generation(workspace_id: str):
             workspace_id, "ready",
             pipeline_warnings="\n".join(warnings) if warnings else None,
         )
+        logger.info(
+            "generation_completed",
+            workspace_id=workspace_id,
+            duration_seconds=round(time.monotonic() - gen_start, 1),
+            warnings=len(warnings),
+        )
 
-    except Exception as e:
-        error_msg = f"{type(e).__name__}: {str(e)}"
+    except Exception as exc:
+        # The worker thread has no caller to report to, so without this the
+        # only trace of a failed generation was a one-line message in the DB.
+        logger.exception("generation_failed", workspace_id=workspace_id)
         update_workspace_status(
             workspace_id, "failed",
-            error_message=error_msg,
+            error_message=f"{type(exc).__name__}: {exc}",
         )
 
 
 def _write_workspace_context(engine, config: dict):
     """Write scenario metadata to the workspace_context table."""
-    from sqlalchemy import text
-
     context_rows = {
         "company_name": config.get("company_name", ""),
         "scenario": config.get("scenario", ""),

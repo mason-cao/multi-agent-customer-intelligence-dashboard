@@ -2,6 +2,7 @@
 
 import functools
 import inspect
+import sqlite3
 
 import structlog
 from fastapi import HTTPException
@@ -26,6 +27,8 @@ def is_storage_full_error(exc: BaseException) -> bool:
             or "no space left on device" in message
         ):
             return True
+        if isinstance(current, sqlite3.OperationalError) and "disk" in message:
+            return True
         current = (
             getattr(current, "orig", None)
             or getattr(current, "__cause__", None)
@@ -41,6 +44,12 @@ def handle_errors(endpoint_name: str):
     with structlog and converted to a 500 with a generic detail message.
     """
 
+    def to_http_error(exc: Exception) -> HTTPException:
+        logger.exception(f"{endpoint_name}_failed")
+        if is_storage_full_error(exc):
+            return HTTPException(status_code=507, detail=DATA_VOLUME_FULL_DETAIL)
+        return HTTPException(status_code=500, detail="Internal server error")
+
     def decorator(func):
         if inspect.iscoroutinefunction(func):
             @functools.wraps(func)
@@ -50,15 +59,7 @@ def handle_errors(endpoint_name: str):
                 except HTTPException:
                     raise
                 except Exception as exc:
-                    logger.exception(f"{endpoint_name}_failed")
-                    if is_storage_full_error(exc):
-                        raise HTTPException(
-                            status_code=507,
-                            detail=DATA_VOLUME_FULL_DETAIL,
-                        )
-                    raise HTTPException(
-                        status_code=500, detail="Internal server error"
-                    )
+                    raise to_http_error(exc) from exc
 
             return async_wrapper
 
@@ -69,15 +70,7 @@ def handle_errors(endpoint_name: str):
             except HTTPException:
                 raise
             except Exception as exc:
-                logger.exception(f"{endpoint_name}_failed")
-                if is_storage_full_error(exc):
-                    raise HTTPException(
-                        status_code=507,
-                        detail=DATA_VOLUME_FULL_DETAIL,
-                    )
-                raise HTTPException(
-                    status_code=500, detail="Internal server error"
-                )
+                raise to_http_error(exc) from exc
 
         return wrapper
 

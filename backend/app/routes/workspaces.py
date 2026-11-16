@@ -1,19 +1,8 @@
 """Workspace management API routes."""
 
-from datetime import datetime, timezone
-
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from app.config import get_admin_api_token
-from app.config import settings
-from app.security.auth import (
-    ADMIN_TOKEN_HEADER,
-    WORKSPACE_ID_HEADER,
-    WORKSPACE_TOKEN_HEADER,
-    require_admin_token,
-)
-from app.utils.error_handling import handle_errors
-
+from app.config import get_admin_api_token, settings
 from app.schemas.workspace import (
     OwnerAccessCreate,
     OwnerAccessStatusResponse,
@@ -24,11 +13,19 @@ from app.schemas.workspace import (
     WorkspaceListResponse,
     WorkspaceResponse,
 )
-from app.services.scenarios import SCENARIOS
+from app.security.auth import (
+    ADMIN_TOKEN_HEADER,
+    WORKSPACE_ID_HEADER,
+    WORKSPACE_TOKEN_HEADER,
+    require_admin_token,
+)
+from app.services import workspace_generator
 from app.services.owner_access import (
     create_owner_passcode,
     owner_passcode_configured,
 )
+from app.services.scenarios import SCENARIOS
+from app.services.workspace_generator import GenerationStartStatus
 from app.services.workspace_manager import (
     DEMO_WORKSPACE_SOURCE,
     create_workspace,
@@ -39,11 +36,20 @@ from app.services.workspace_manager import (
     mark_pruned_workspaces_failed,
     prune_workspace_data_for_free_space,
     rotate_workspace_access_token,
-    update_workspace_status,
     validate_workspace_access_token,
 )
+from app.utils.error_handling import handle_errors
 
 router = APIRouter(prefix="/api/workspaces", tags=["workspaces"])
+
+WORKSPACE_NOT_FOUND = "This workspace doesn't exist."
+
+# HTTP status for each way a generation start can be refused.
+_START_REFUSAL_STATUS = {
+    GenerationStartStatus.NOT_FOUND: 404,
+    GenerationStartStatus.INVALID_STATUS: 409,
+    GenerationStartStatus.CAPACITY_REACHED: 429,
+}
 
 
 def recover_data_volume_space() -> None:
@@ -93,18 +99,7 @@ def require_workspace_detail_access(workspace_id: str, request: Request) -> None
 @handle_errors("get_scenarios")
 def get_scenarios():
     """Return available company scenario archetypes."""
-    return [
-        ScenarioResponse(
-            key=key,
-            company_name=val["company_name"],
-            industry=val["industry"],
-            customer_count=val["customer_count"],
-            description=val["description"],
-            churn_rate=val["churn_rate"],
-            profile=val["profile"],
-        )
-        for key, val in SCENARIOS.items()
-    ]
+    return [ScenarioResponse(key=key, **scenario) for key, scenario in SCENARIOS.items()]
 
 
 @router.get("", response_model=WorkspaceListResponse)
@@ -151,13 +146,8 @@ def create_public_synthetic_workspace():
             status_code=403,
             detail="Synthetic workspace access is disabled.",
         )
-    from app.services.workspace_generator import (
-        GenerationStartStatus,
-        generation_start_guard,
-        start_generation,
-    )
 
-    with generation_start_guard() as active_workspace_ids:
+    with workspace_generator.generation_start_guard() as active_workspace_ids:
         # Reject busy requests before creating records or reclaiming demos.
         if len(active_workspace_ids) >= settings.max_concurrent_generations:
             raise HTTPException(
@@ -177,12 +167,11 @@ def create_public_synthetic_workspace():
             source=DEMO_WORKSPACE_SOURCE,
         )
 
-        result = start_generation(ws.id)
+        result = workspace_generator.start_generation(ws.id)
         if result.status != GenerationStartStatus.STARTED:
             delete_workspace(ws.id)
-        if result.status == GenerationStartStatus.CAPACITY_REACHED:
-            raise HTTPException(status_code=429, detail=result.detail)
-        if result.status != GenerationStartStatus.STARTED:
+            if result.status == GenerationStartStatus.CAPACITY_REACHED:
+                raise HTTPException(status_code=429, detail=result.detail)
             raise HTTPException(
                 status_code=500,
                 detail="We couldn't start the demo workspace. Try again.",
@@ -234,31 +223,9 @@ def get_workspace_detail(
     require_workspace_detail_access(workspace_id, request)
     ws = get_workspace(workspace_id)
     if not ws:
-        raise HTTPException(status_code=404, detail="This workspace doesn't exist.")
+        raise HTTPException(status_code=404, detail=WORKSPACE_NOT_FOUND)
 
-    # Detect timed-out generation on poll
-    if ws.status == "generating":
-        from app.services.workspace_generator import generation_timeout_seconds
-        limit = generation_timeout_seconds(ws.customer_count)
-        if not ws.generation_started_at:
-            update_workspace_status(
-                workspace_id, "failed",
-                error_message="Timeout: generation state is stale (missing start time)",
-            )
-            ws = get_workspace(workspace_id)
-        else:
-            # SQLite returns naive datetimes; make both sides aware for safe comparison
-            started = ws.generation_started_at
-            if started.tzinfo is None:
-                started = started.replace(tzinfo=timezone.utc)
-            elapsed = (datetime.now(timezone.utc) - started).total_seconds()
-            if elapsed > limit:
-                update_workspace_status(
-                    workspace_id, "failed",
-                    error_message=f"Timeout: generation exceeded {limit}s limit after {int(elapsed)}s",
-                )
-                ws = get_workspace(workspace_id)
-
+    ws = workspace_generator.fail_if_generation_timed_out(ws)
     return WorkspaceResponse.model_validate(ws)
 
 
@@ -275,31 +242,26 @@ def trigger_generation(
     """
     ws = get_workspace(workspace_id)
     if not ws:
-        raise HTTPException(status_code=404, detail="This workspace doesn't exist.")
-    if ws.status not in ("created", "failed", "ready"):
+        raise HTTPException(status_code=404, detail=WORKSPACE_NOT_FOUND)
+    if ws.status == "generating":
+        # Refuse before pruning: reclaiming space is pointless for a no-op.
         raise HTTPException(
             status_code=409,
             detail="This workspace is already being set up.",
         )
     recover_data_volume_space()
 
-    from app.services.workspace_generator import (
-        GenerationStartStatus,
-        start_generation,
-    )
-
-    result = start_generation(workspace_id)
-    if result.status == GenerationStartStatus.NOT_FOUND:
-        raise HTTPException(status_code=404, detail=result.detail)
-    if result.status == GenerationStartStatus.INVALID_STATUS:
-        raise HTTPException(status_code=409, detail=result.detail)
-    if result.status == GenerationStartStatus.CAPACITY_REACHED:
-        raise HTTPException(status_code=429, detail=result.detail)
+    result = workspace_generator.start_generation(workspace_id)
     if result.status != GenerationStartStatus.STARTED:
-        raise HTTPException(status_code=500, detail="We couldn't start the setup process. Try again.")
+        status_code = _START_REFUSAL_STATUS.get(result.status)
+        if status_code is None:
+            raise HTTPException(
+                status_code=500,
+                detail="We couldn't start the setup process. Try again.",
+            )
+        raise HTTPException(status_code=status_code, detail=result.detail)
 
-    ws = get_workspace(workspace_id)
-    return WorkspaceResponse.model_validate(ws)
+    return WorkspaceResponse.model_validate(get_workspace(workspace_id))
 
 
 @router.post("/{workspace_id}/access-token", response_model=WorkspaceAccessTokenResponse)
@@ -311,7 +273,7 @@ def rotate_workspace_token(
     """Rotate and return a workspace access token for authorized admins."""
     token = rotate_workspace_access_token(workspace_id)
     if not token:
-        raise HTTPException(status_code=404, detail="This workspace doesn't exist.")
+        raise HTTPException(status_code=404, detail=WORKSPACE_NOT_FOUND)
     return WorkspaceAccessTokenResponse(workspace_id=workspace_id, access_token=token)
 
 
@@ -324,11 +286,11 @@ def remove_workspace(
     """Delete a workspace and its database file."""
     ws = get_workspace(workspace_id)
     if not ws:
-        raise HTTPException(status_code=404, detail="This workspace doesn't exist.")
+        raise HTTPException(status_code=404, detail=WORKSPACE_NOT_FOUND)
     if ws.status == "generating":
         raise HTTPException(
             status_code=409,
             detail="This workspace can't be deleted while it's being set up.",
         )
     if not delete_workspace(workspace_id):
-        raise HTTPException(status_code=404, detail="This workspace doesn't exist.")
+        raise HTTPException(status_code=404, detail=WORKSPACE_NOT_FOUND)

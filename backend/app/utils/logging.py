@@ -1,6 +1,7 @@
 """Structlog configuration for the Nova Core backend."""
 
 import logging
+
 import structlog
 
 from app.config import settings
@@ -14,6 +15,9 @@ def build_logging_processors(app_env: str):
         structlog.processors.TimeStamper(fmt="iso"),
     ]
     if app_env.lower() in {"production", "prod"}:
+        # JSONRenderer serializes exc_info as a bare `true` unless something
+        # renders it first, which silently dropped every production traceback.
+        processors.append(structlog.processors.format_exc_info)
         processors.append(structlog.processors.JSONRenderer())
     else:
         processors.append(structlog.dev.ConsoleRenderer())
