@@ -8,13 +8,3 @@ class SegmentSummary(BaseModel):
     avg_revenue: float
     avg_engagement: float
     avg_churn_risk: float
-
-
-class SegmentRadarData(BaseModel):
-    segment_name: str
-    revenue: float
-    engagement: float
-    sentiment: float
-    retention: float
-    feature_adoption: float
-    growth_rate: float

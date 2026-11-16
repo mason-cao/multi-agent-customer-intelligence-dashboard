@@ -1,17 +1,32 @@
 import json
+from collections import defaultdict
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import desc, func
 from sqlalchemy.orm import Session
 
 from app.db.database import get_db
-from app.utils.error_handling import handle_errors
 from app.models.churn_prediction import ChurnPrediction
-from app.schemas.churn import AtRiskCustomer, ChurnDistribution, FeatureImportance
 from app.models.customer import Customer
 from app.models.subscription import Subscription
+from app.schemas.churn import AtRiskCustomer, ChurnDistribution, FeatureImportance
+from app.utils.error_handling import handle_errors
 
 router = APIRouter(prefix="/api/churn", tags=["churn"])
+
+TIER_ORDER = {"Critical": 0, "High": 1, "Medium": 2, "Low": 3}
+
+
+def _customer_mrr(db: Session):
+    """Subquery: total MRR per customer across their subscriptions."""
+    return (
+        db.query(
+            Subscription.customer_id,
+            func.sum(Subscription.mrr).label("total_mrr"),
+        )
+        .group_by(Subscription.customer_id)
+        .subquery()
+    )
 
 
 def _parse_risk_factors(raw_value) -> list[dict]:
@@ -30,15 +45,7 @@ def _parse_risk_factors(raw_value) -> list[dict]:
 @handle_errors("get_churn_distribution")
 def get_churn_distribution(db: Session = Depends(get_db)):
     """Risk tier counts and MRR at risk per tier."""
-    # Subquery: per-customer total MRR
-    sub_mrr = (
-        db.query(
-            Subscription.customer_id,
-            func.sum(Subscription.mrr).label("total_mrr"),
-        )
-        .group_by(Subscription.customer_id)
-        .subquery()
-    )
+    sub_mrr = _customer_mrr(db)
 
     rows = (
         db.query(
@@ -53,19 +60,17 @@ def get_churn_distribution(db: Session = Depends(get_db)):
         .all()
     )
 
-    tier_order = {"Critical": 0, "High": 1, "Medium": 2, "Low": 3}
-    result = sorted(
-        [
+    return sorted(
+        (
             {
                 "risk_tier": r.risk_tier,
                 "count": r.count,
                 "mrr_at_risk": round(float(r.mrr_at_risk), 2),
             }
             for r in rows
-        ],
-        key=lambda x: tier_order.get(x["risk_tier"], 99),
+        ),
+        key=lambda tier: TIER_ORDER.get(tier["risk_tier"], len(TIER_ORDER)),
     )
-    return result
 
 
 @router.get("/at-risk", response_model=list[AtRiskCustomer])
@@ -75,14 +80,7 @@ def get_at_risk_customers(
     limit: int = Query(20, ge=1, le=100),
 ):
     """Top at-risk customers sorted by churn probability descending."""
-    sub_mrr = (
-        db.query(
-            Subscription.customer_id,
-            func.sum(Subscription.mrr).label("total_mrr"),
-        )
-        .group_by(Subscription.customer_id)
-        .subquery()
-    )
+    sub_mrr = _customer_mrr(db)
 
     rows = (
         db.query(
@@ -124,37 +122,27 @@ def get_at_risk_customers(
 @router.get("/feature-importance", response_model=list[FeatureImportance])
 @handle_errors("get_feature_importance")
 def get_feature_importance(db: Session = Depends(get_db)):
-    """Observed feature importance from top_risk_factors across all predictions."""
+    """Average |SHAP| impact of each feature, over the customers for whom it
+    is one of the top risk factors."""
     rows = (
         db.query(ChurnPrediction.top_risk_factors)
         .filter(ChurnPrediction.top_risk_factors.isnot(None))
         .all()
     )
 
-    # Aggregate: count how often each feature appears as a top risk factor
-    # and average the absolute SHAP importance across all customers
-    feature_stats: dict[str, list[float]] = {}
+    impacts: defaultdict[str, list[float]] = defaultdict(list)
     for (factors_json,) in rows:
-        factors = _parse_risk_factors(factors_json)
-        for f in factors:
-            name = f.get("feature", "")
+        for factor in _parse_risk_factors(factors_json):
             try:
-                imp = abs(float(f.get("importance", 0)))
+                impact = abs(float(factor.get("importance", 0)))
             except (TypeError, ValueError):
                 continue
-            if name not in feature_stats:
-                feature_stats[name] = []
-            feature_stats[name].append(imp)
+            impacts[factor.get("feature", "")].append(impact)
 
-    result = sorted(
-        [
-            {
-                "feature": name,
-                "importance": round(sum(vals) / len(vals), 4),
-            }
-            for name, vals in feature_stats.items()
-            if vals
-        ],
-        key=lambda x: -x["importance"],
+    return sorted(
+        (
+            {"feature": name, "importance": round(sum(values) / len(values), 4)}
+            for name, values in impacts.items()
+        ),
+        key=lambda item: -item["importance"],
     )
-    return result

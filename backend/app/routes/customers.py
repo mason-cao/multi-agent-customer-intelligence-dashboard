@@ -5,13 +5,13 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.db.database import get_db
-from app.utils.error_handling import handle_errors
 from app.models.churn_prediction import ChurnPrediction
-from app.schemas.customer import CustomerListResponse
 from app.models.customer import Customer
 from app.models.customer_feature import CustomerFeature
 from app.models.customer_segment import CustomerSegment
 from app.models.sentiment_result import SentimentResult
+from app.schemas.customer import CustomerListResponse
+from app.utils.error_handling import handle_errors
 
 router = APIRouter(prefix="/api/customers", tags=["customers"])
 
@@ -92,7 +92,9 @@ def get_customers(
         rows_query = rows_query.filter(search_filter)
     rows = (
         rows_query
-        .order_by(Customer.name)
+        # customer_id breaks ties so customers who share a name cannot be
+        # skipped or repeated across pages.
+        .order_by(Customer.name, Customer.customer_id)
         .offset(offset)
         .limit(limit)
         .all()

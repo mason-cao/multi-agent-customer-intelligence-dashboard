@@ -15,15 +15,6 @@ class AgentRunSummary(BaseModel):
     model_used: Optional[str] = None
 
 
-class AgentDetail(BaseModel):
-    agent_name: str
-    description: str
-    latest_run: Optional[AgentRunSummary] = None
-    input_summary: Optional[dict] = None
-    output_summary: Optional[dict] = None
-    validation_results: List[str] = []
-
-
 class AuditCheckResponse(BaseModel):
     audit_id: str
     check_category: str

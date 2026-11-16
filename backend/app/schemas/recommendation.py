@@ -4,8 +4,12 @@ from pydantic import BaseModel
 
 
 class RecommendationItem(BaseModel):
+    model_config = {"from_attributes": True}
+
     recommendation_id: str
     customer_id: str
+    customer_name: Optional[str] = None
+    company: Optional[str] = None
     action_code: str
     action_label: str
     action_category: str

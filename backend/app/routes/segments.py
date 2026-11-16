@@ -3,11 +3,11 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.db.database import get_db
-from app.utils.error_handling import handle_errors
 from app.models.churn_prediction import ChurnPrediction
-from app.schemas.segment import SegmentSummary
 from app.models.customer_feature import CustomerFeature
 from app.models.customer_segment import CustomerSegment
+from app.schemas.segment import SegmentSummary
+from app.utils.error_handling import handle_errors
 
 router = APIRouter(prefix="/api/segments", tags=["segments"])
 
