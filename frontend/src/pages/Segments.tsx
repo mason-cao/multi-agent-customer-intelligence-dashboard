@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Users, DollarSign, Activity, AlertTriangle, Layers, PieChart as PieChartIcon } from 'lucide-react';
+import { Users, DollarSign, Activity, Layers, PieChart as PieChartIcon } from 'lucide-react';
 import {
   PieChart,
   Pie,
@@ -17,19 +17,27 @@ import PageHeader from '../components/shared/PageHeader';
 import Card from '../components/shared/Card';
 import ChartCard from '../components/shared/ChartCard';
 import EmptyState from '../components/shared/EmptyState';
+import ErrorCard from '../components/shared/ErrorCard';
+import Skeleton from '../components/shared/Skeleton';
 import { useSegmentSummary } from '../api/hooks';
 import { SEGMENT_COLORS, PALETTE } from '../utils/colors';
 import { GlassTooltip, TOOLTIP_STYLE } from '../components/charts';
 import { formatCurrency, formatPercent } from '../utils/formatters';
 
+const RADAR_AXES = [
+  { axis: 'Revenue', metric: 'avg_revenue' },
+  { axis: 'Engagement', metric: 'avg_engagement' },
+  { axis: 'Churn Risk', metric: 'avg_churn_risk' },
+] as const;
+
 function SegmentSkeleton() {
   return (
     <Card>
-      <div className="h-4 w-32 rounded-md shimmer" />
-      <div className="mt-4 h-8 w-16 rounded-md shimmer" />
+      <Skeleton className="h-4 w-32" />
+      <Skeleton className="mt-4 h-8 w-16" />
       <div className="mt-3 space-y-2">
-        <div className="h-3 w-full rounded-md shimmer" />
-        <div className="h-3 w-3/4 rounded-md shimmer" />
+        <Skeleton className="h-3 w-full" />
+        <Skeleton className="h-3 w-3/4" />
       </div>
     </Card>
   );
@@ -38,11 +46,8 @@ function SegmentSkeleton() {
 function ChartSkeleton({ height = 280 }: { height?: number }) {
   return (
     <Card>
-      <div className="h-4 w-40 rounded-md shimmer" />
-      <div
-        className="mt-4 w-full rounded-md shimmer"
-        style={{ height }}
-      />
+      <Skeleton className="h-4 w-40" />
+      <div className="mt-4 w-full rounded-md shimmer" style={{ height }} />
     </Card>
   );
 }
@@ -54,40 +59,16 @@ export default function Segments() {
 
   const radarData = useMemo(() => {
     if (!segments || segments.length === 0) return [];
-
-    const maxRevenue = Math.max(...segments.map((s) => s.avg_revenue));
-    const maxEngagement = Math.max(...segments.map((s) => s.avg_engagement));
-    const maxChurn = Math.max(...segments.map((s) => s.avg_churn_risk));
-
-    return [
-      {
-        axis: 'Revenue',
+    return RADAR_AXES.map(({ axis, metric }) => {
+      // Each axis is scaled to its own maximum so segments are comparable.
+      const max = Math.max(...segments.map((s) => s[metric]));
+      return {
+        axis,
         ...Object.fromEntries(
-          segments.map((s) => [
-            s.segment_name,
-            maxRevenue > 0 ? s.avg_revenue / maxRevenue : 0,
-          ])
+          segments.map((s) => [s.segment_name, max > 0 ? s[metric] / max : 0])
         ),
-      },
-      {
-        axis: 'Engagement',
-        ...Object.fromEntries(
-          segments.map((s) => [
-            s.segment_name,
-            maxEngagement > 0 ? s.avg_engagement / maxEngagement : 0,
-          ])
-        ),
-      },
-      {
-        axis: 'Churn Risk',
-        ...Object.fromEntries(
-          segments.map((s) => [
-            s.segment_name,
-            maxChurn > 0 ? s.avg_churn_risk / maxChurn : 0,
-          ])
-        ),
-      },
-    ];
+      };
+    });
   }, [segments]);
 
   return (
@@ -110,13 +91,7 @@ export default function Segments() {
           </div>
         </>
       ) : isError ? (
-        <Card className="border-danger/20">
-          <p className="flex items-center gap-2 text-sm text-danger">
-            <AlertTriangle className="h-4 w-4" />
-            Failed to load segment data. Ensure the backend is running and
-            agents have been executed.
-          </p>
-        </Card>
+        <ErrorCard message="Failed to load segment data." />
       ) : !segments || segments.length === 0 ? (
         <EmptyState
           icon={Layers}

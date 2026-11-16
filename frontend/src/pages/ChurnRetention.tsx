@@ -12,6 +12,8 @@ import PageHeader from '../components/shared/PageHeader';
 import Card from '../components/shared/Card';
 import ChartCard from '../components/shared/ChartCard';
 import EmptyState from '../components/shared/EmptyState';
+import ErrorCard from '../components/shared/ErrorCard';
+import Skeleton from '../components/shared/Skeleton';
 import {
   useChurnDistribution,
   useAtRiskCustomers,
@@ -21,10 +23,6 @@ import Badge from '../components/shared/Badge';
 import { RISK_COLORS, PALETTE } from '../utils/colors';
 import { formatCurrency } from '../utils/formatters';
 import { AXIS_STYLE, GRID_STYLE, TOOLTIP_STYLE } from '../components/charts';
-
-function Skeleton({ className = '' }: { className?: string }) {
-  return <div className={`rounded-md shimmer ${className}`} />;
-}
 
 /** Convert a hex color like #f87171 to an rgba string at a given alpha. */
 function hexToRgba(hex: string, alpha: number): string {
@@ -66,12 +64,7 @@ export default function ChurnRetention() {
           <Card><Skeleton className="h-64 w-full" /></Card>
         </div>
       ) : isError ? (
-        <Card className="border-danger/20 bg-danger/10">
-          <p className="flex items-center gap-2 text-sm text-danger">
-            <AlertTriangle className="h-4 w-4" />
-            Failed to load churn analysis data.
-          </p>
-        </Card>
+        <ErrorCard message="Failed to load churn analysis data." />
       ) : isEmpty ? (
         <EmptyState
           icon={TrendingDown}

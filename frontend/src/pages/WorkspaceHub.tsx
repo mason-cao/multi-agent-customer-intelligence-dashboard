@@ -1,5 +1,6 @@
 import { LayoutDashboard, LogOut } from 'lucide-react';
 import { useWorkspaceHub } from '../hooks/useWorkspaceHub';
+import AppBackground from '../components/layout/AppBackground';
 import CreateView from '../components/workspaces/CreateView';
 import AdminAccessPanel from '../components/workspaces/AdminAccessPanel';
 import ListView from '../components/workspaces/ListView';
@@ -9,16 +10,7 @@ export default function WorkspaceHub() {
   const hub = useWorkspaceHub();
   return (
     <div className="bg-app-gradient relative min-h-screen">
-
-      <div className="bg-orbs">
-        <div className="bg-orb bg-orb--1" />
-        <div className="bg-orb bg-orb--2" />
-        <div className="bg-orb bg-orb--3" />
-        <div className="bg-orb bg-orb--4" />
-        <div className="bg-orb bg-orb--5" />
-        <div className="bg-orb bg-orb--6" />
-      </div>
-      <div className="bg-vignette" />
+      <AppBackground />
 
       <header className="glass-surface relative z-10 border-b border-[rgba(255,255,255,0.06)]">
         <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-6">

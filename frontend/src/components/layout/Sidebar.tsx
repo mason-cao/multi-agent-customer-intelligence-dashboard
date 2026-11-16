@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useActiveWorkspace } from '../../contexts/workspaceContextValue';
+import SystemStatus from './SystemStatus';
 
 interface NavItem {
   name: string;
@@ -131,15 +132,7 @@ export default function Sidebar({ disabled = false }: { disabled?: boolean }) {
 
       {/* Footer */}
       <div className="hidden border-t border-white/[0.06] px-5 py-3 md:block">
-        <div className="flex items-center gap-2">
-          <span className="relative flex h-1.5 w-1.5">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--color-success)] opacity-50" />
-            <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-[var(--color-success)]" />
-          </span>
-          <p className="text-[10px] font-medium text-[var(--color-text-tertiary)]">
-            System ready
-          </p>
-        </div>
+        <SystemStatus />
       </div>
     </aside>
   );

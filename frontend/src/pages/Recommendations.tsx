@@ -1,4 +1,4 @@
-import { Lightbulb, AlertTriangle, ArrowUpRight } from 'lucide-react';
+import { Lightbulb, ArrowUpRight } from 'lucide-react';
 import {
   BarChart,
   Bar,
@@ -13,12 +13,15 @@ import PageHeader from '../components/shared/PageHeader';
 import Card from '../components/shared/Card';
 import ChartCard from '../components/shared/ChartCard';
 import EmptyState from '../components/shared/EmptyState';
+import ErrorCard from '../components/shared/ErrorCard';
+import Skeleton from '../components/shared/Skeleton';
 import { CHART_COLORS, AXIS_STYLE, GRID_STYLE, TOOLTIP_STYLE } from '../components/charts';
 import {
   useRecommendationSummary,
   useTopRecommendations,
 } from '../api/hooks';
 import Badge, { type BadgeTone } from '../components/shared/Badge';
+import { humanize } from '../utils/formatters';
 
 const CATEGORY_TONE: Record<string, BadgeTone> = {
   retention: 'danger',
@@ -26,25 +29,6 @@ const CATEGORY_TONE: Record<string, BadgeTone> = {
   monitoring: 'muted',
   support: 'warning',
 };
-
-/** Title-case snake_case enum values (categories, action codes). */
-function humanize(value: string | null | undefined): string {
-  if (!value) return 'Not specified';
-  return value
-    .replace(/[_-]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/\b\w/g, (char) => char.toUpperCase());
-}
-
-/** Drivers are already prose sentences — show them as written. */
-function driverText(value: string | null | undefined): string {
-  return value?.trim() || 'Not specified';
-}
-
-function Skeleton({ className = '' }: { className?: string }) {
-  return <div className={`rounded-md shimmer ${className}`} />;
-}
 
 export default function Recommendations() {
   const { data: summary, isLoading: sumLoading, isError: sumError } = useRecommendationSummary();
@@ -67,7 +51,7 @@ export default function Recommendations() {
     <div>
       <PageHeader
         title="Recommendation Center"
-        description="Action recommendations for each segment and customer"
+        description="The next best action for each customer, ranked by priority and urgency"
       />
 
       {isLoading ? (
@@ -80,12 +64,7 @@ export default function Recommendations() {
           <Card><Skeleton className="h-64 w-full" /></Card>
         </div>
       ) : isError ? (
-        <Card className="border-danger/20 bg-danger/10">
-          <p className="flex items-center gap-2 text-sm text-danger">
-            <AlertTriangle className="h-4 w-4" />
-            Failed to load recommendation data.
-          </p>
-        </Card>
+        <ErrorCard message="Failed to load recommendation data." />
       ) : !summary ? (
         <EmptyState
           icon={Lightbulb}
@@ -187,9 +166,10 @@ export default function Recommendations() {
               className="animate-fade-in-up stagger-5 xl:col-span-2"
             >
               <div className="overflow-x-auto">
-                <table className="metric-table min-w-[820px] text-left text-sm">
+                <table className="metric-table min-w-[960px] text-left text-sm">
                   <thead>
                     <tr>
+                      <th className="pb-2 font-medium">Customer</th>
                       <th className="pb-2 font-medium">Action</th>
                       <th className="pb-2 font-medium">Category</th>
                       <th className="pb-2 font-medium">Priority</th>
@@ -205,6 +185,12 @@ export default function Recommendations() {
                           key={r.recommendation_id}
                           className="border-b border-white/[0.06] transition-colors hover:bg-white/5 last:border-0"
                         >
+                          <td className="py-2.5">
+                            <p className="font-medium text-white">{r.customer_name ?? 'Unknown customer'}</p>
+                            {r.company && (
+                              <p className="text-xs text-[var(--color-text-tertiary)]">{r.company}</p>
+                            )}
+                          </td>
                           <td className="py-2.5 font-medium text-white">
                             {r.action_label}
                           </td>
@@ -222,10 +208,10 @@ export default function Recommendations() {
                             </span>
                           </td>
                           <td className="max-w-[220px] py-2.5 text-xs leading-5 text-[var(--color-text-secondary)]">
-                            <p>{driverText(r.primary_driver)}</p>
+                            <p>{r.primary_driver}</p>
                             {r.secondary_driver && (
                               <p className="mt-1 text-[var(--color-text-tertiary)]">
-                                Also: {driverText(r.secondary_driver)}
+                                Also: {r.secondary_driver}
                               </p>
                             )}
                           </td>
@@ -239,7 +225,7 @@ export default function Recommendations() {
                       ))
                     ) : (
                       <tr>
-                        <td colSpan={6} className="py-8 text-center text-sm text-[var(--color-text-tertiary)]">
+                        <td colSpan={7} className="py-8 text-center text-sm text-[var(--color-text-tertiary)]">
                           No priority recommendations available
                         </td>
                       </tr>

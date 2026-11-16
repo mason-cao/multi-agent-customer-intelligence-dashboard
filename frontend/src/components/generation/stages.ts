@@ -8,6 +8,11 @@ export interface StageMeta {
   group: 'data' | 'analysis';
 }
 
+/**
+ * Generation stages in order. A stage's position here is the `stage_index`
+ * the backend reports (0 = initializing, 1-7 data, 8-13 agents, 14 = finalize),
+ * so this list must stay the same length and order as the server's pipeline.
+ */
 export const STAGE_ORDER: string[] = [
   'Initializing workspace',
   'Customers',

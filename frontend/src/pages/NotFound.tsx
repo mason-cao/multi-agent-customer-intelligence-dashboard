@@ -1,17 +1,13 @@
 import { Compass, ArrowLeft, LayoutDashboard } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import AppBackground from '../components/layout/AppBackground';
 
 export default function NotFound() {
   const navigate = useNavigate();
 
   return (
     <div className="relative flex min-h-screen items-center justify-center bg-app-gradient p-8">
-      <div className="bg-orbs">
-        <div className="bg-orb bg-orb--1" />
-        <div className="bg-orb bg-orb--2" />
-        <div className="bg-orb bg-orb--3" />
-      </div>
-      <div className="bg-vignette" />
+      <AppBackground />
       <div className="relative z-10 w-full max-w-md text-center">
         <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-[rgba(255,255,255,0.04)] ring-1 ring-[rgba(255,255,255,0.08)]">
           <Compass

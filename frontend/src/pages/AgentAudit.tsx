@@ -14,6 +14,8 @@ import Card from '../components/shared/Card';
 import StatCard from '../components/shared/StatCard';
 import ChartCard from '../components/shared/ChartCard';
 import EmptyState from '../components/shared/EmptyState';
+import ErrorCard from '../components/shared/ErrorCard';
+import Skeleton from '../components/shared/Skeleton';
 import { AXIS_STYLE, GRID_STYLE, TOOLTIP_STYLE } from '../components/charts';
 import Badge, { type BadgeTone } from '../components/shared/Badge';
 import { PALETTE } from '../utils/colors';
@@ -31,16 +33,11 @@ const RUN_STATUS: Record<string, { tone: BadgeTone; icon: LucideIcon; label: str
   completed: { tone: 'success', icon: CheckCircle, label: 'Completed' },
   partial: { tone: 'warning', icon: AlertTriangle, label: 'Partial' },
   failed: { tone: 'danger', icon: XCircle, label: 'Failed' },
-  running: { tone: 'info', icon: Clock, label: 'Running' },
 };
 
 function RunStatusBadge({ status }: { status: string }) {
   const meta = RUN_STATUS[status] ?? { tone: 'muted' as BadgeTone, icon: Clock, label: status };
   return <Badge tone={meta.tone} icon={meta.icon} label={meta.label} size="md" className="capitalize" />;
-}
-
-function Skeleton({ className = '' }: { className?: string }) {
-  return <div className={`rounded-md shimmer ${className}`} />;
 }
 
 export default function AgentAudit() {
@@ -72,12 +69,7 @@ export default function AgentAudit() {
           <Card><Skeleton className="h-64 w-full" /></Card>
         </div>
       ) : isError ? (
-        <Card className="border-danger/20 bg-danger/10">
-          <p className="flex items-center gap-2 text-sm text-danger">
-            <AlertTriangle className="h-4 w-4" />
-            Failed to load audit data.
-          </p>
-        </Card>
+        <ErrorCard message="Failed to load audit data." />
       ) : !data ? (
         <EmptyState
           icon={ShieldCheck}

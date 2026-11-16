@@ -1,7 +1,7 @@
 import { useNavigate } from 'react-router-dom';
-import { Activity, LogOut } from 'lucide-react';
+import { LogOut } from 'lucide-react';
 import { useActiveWorkspace } from '../../contexts/workspaceContextValue';
-import Badge from '../shared/Badge';
+import SystemStatus from './SystemStatus';
 
 export default function Header() {
   const navigate = useNavigate();
@@ -21,7 +21,7 @@ export default function Header() {
         )}
       </div>
       <div className="flex items-center gap-3">
-        <Badge tone="success" icon={Activity} label="Online" size="md" />
+        <SystemStatus className="md:hidden" />
         <button
           type="button"
           onClick={() => {

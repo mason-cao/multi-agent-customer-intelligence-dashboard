@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Users, AlertTriangle, ChevronLeft, ChevronRight, Search } from 'lucide-react';
+import { Users, ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import PageHeader from '../components/shared/PageHeader';
 import Card from '../components/shared/Card';
 import EmptyState from '../components/shared/EmptyState';
+import ErrorCard from '../components/shared/ErrorCard';
+import Skeleton from '../components/shared/Skeleton';
 import { useCustomers } from '../api/hooks';
 import Badge from '../components/shared/Badge';
 import { SEGMENT_COLORS, RISK_COLORS, PALETTE } from '../utils/colors';
@@ -10,14 +12,6 @@ import { formatCurrency } from '../utils/formatters';
 
 const PAGE_SIZE = 25;
 const SEARCH_DEBOUNCE_MS = 300;
-
-function Skeleton({ className = '' }: { className?: string }) {
-  return (
-    <div
-      className={`rounded-md shimmer ${className}`}
-    />
-  );
-}
 
 export default function Customer360() {
   const [page, setPage] = useState(0);
@@ -55,12 +49,7 @@ export default function Customer360() {
           </div>
         </Card>
       ) : isError || !data ? (
-        <Card className="border-danger/20 bg-danger/10">
-          <p className="flex items-center gap-2 text-sm text-danger">
-            <AlertTriangle className="h-4 w-4" />
-            Failed to load customer data.
-          </p>
-        </Card>
+        <ErrorCard message="Failed to load customer data." />
       ) : data.customers.length === 0 && !isFiltering ? (
         <EmptyState
           icon={Users}
@@ -75,7 +64,7 @@ export default function Customer360() {
               <div className="flex items-center gap-2">
                 <Users className="h-4 w-4 text-[var(--color-primary-400)]" />
                 <span className="text-sm font-semibold text-white">
-                  {data.total.toLocaleString()} {isFiltering ? 'matching' : ''} customers
+                  {data.total.toLocaleString()} {isFiltering ? 'matching customers' : 'customers'}
                 </span>
               </div>
               <div className="relative min-w-0 flex-1 sm:max-w-xs">

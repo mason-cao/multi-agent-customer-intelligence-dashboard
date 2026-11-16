@@ -10,6 +10,8 @@ import PageHeader from '../components/shared/PageHeader';
 import Card from '../components/shared/Card';
 import StatCard from '../components/shared/StatCard';
 import EmptyState from '../components/shared/EmptyState';
+import ErrorCard from '../components/shared/ErrorCard';
+import Skeleton from '../components/shared/Skeleton';
 import {
   useOverviewKpis,
   useOverviewNarrative,
@@ -17,9 +19,7 @@ import {
   useAgentsSummary,
 } from '../api/hooks';
 import { PALETTE } from '../utils/colors';
-import type { KpiData } from '../types';
-
-type NarrativeMetric = { label: string; value: string | number };
+import type { AgentRun, KpiData, NarrativeMetric } from '../types';
 
 function formatMetricValue(value: string | number | undefined): string {
   if (value == null) return 'N/A';
@@ -34,21 +34,21 @@ function buildNarrativeSignificance(metrics: NarrativeMetric[]): string {
   const churn = getMetricValue(metrics, 'Avg Churn Probability');
   const highRisk = getMetricValue(metrics, 'High-Risk Accounts');
   const sentiment = getMetricValue(metrics, 'Avg Sentiment');
-  const anomalies = getMetricValue(metrics, 'Anomalies');
+  const mrrAtRisk = getMetricValue(metrics, 'MRR at Risk');
 
   return (
-    `The operating priority is ${highRisk} high-risk accounts against a ${churn} average churn probability. ` +
-    `Read that alongside ${sentiment} average sentiment and ${anomalies} anomalies to decide whether leadership attention should go first to retention coverage, customer experience recovery, or anomaly review.`
+    `The operating priority is ${highRisk} high-risk accounts, holding ${mrrAtRisk} in monthly recurring revenue, against a ${churn} average churn probability. ` +
+    `Read that alongside ${sentiment} average sentiment to decide whether leadership attention should go first to retention coverage or customer experience recovery.`
   );
 }
 
 function HeroSkeleton() {
   return (
     <Card variant="hero" className="animate-fade-in-up">
-      <div className="h-3 w-32 rounded-md shimmer" />
-      <div className="mt-4 h-10 w-24 rounded-md shimmer" />
-      <div className="mt-2 h-3 w-20 rounded-md shimmer" />
-      <div className="mt-3 h-[50px] w-[72px] rounded-md shimmer" />
+      <Skeleton className="h-3 w-32" />
+      <Skeleton className="mt-4 h-10 w-24" />
+      <Skeleton className="mt-2 h-3 w-20" />
+      <Skeleton className="mt-3 h-[50px] w-[72px]" />
     </Card>
   );
 }
@@ -56,10 +56,25 @@ function HeroSkeleton() {
 function SecondaryKpiSkeleton() {
   return (
     <Card variant="elevated" className="animate-fade-in-up">
-      <div className="h-3 w-24 rounded-md shimmer" />
-      <div className="mt-4 h-8 w-16 rounded-md shimmer" />
-      <div className="mt-2 h-3 w-20 rounded-md shimmer" />
+      <Skeleton className="h-3 w-24" />
+      <Skeleton className="mt-4 h-8 w-16" />
+      <Skeleton className="mt-2 h-3 w-20" />
     </Card>
+  );
+}
+
+/** A "partial" run finished with validation warnings; it is not still running. */
+function RunStatusIcon({ status }: { status: AgentRun['status'] }) {
+  if (status === 'completed') {
+    return <CheckCircle className="h-3.5 w-3.5 text-[var(--color-success)]" aria-label="Completed" />;
+  }
+  const color = status === 'failed' ? 'var(--color-danger)' : 'var(--color-warning)';
+  return (
+    <AlertTriangle
+      className="h-3.5 w-3.5"
+      style={{ color }}
+      aria-label={status === 'failed' ? 'Failed' : 'Completed with warnings'}
+    />
   );
 }
 
@@ -74,9 +89,9 @@ export default function Overview() {
     ? [
         kpis.total_customers,
         kpis.monthly_revenue,
-        kpis.churn_rate,
+        kpis.churn_risk,
         kpis.avg_sentiment,
-        kpis.active_anomalies,
+        kpis.mrr_at_risk,
       ]
     : [];
 
@@ -121,12 +136,7 @@ export default function Overview() {
           </div>
         </>
       ) : isError ? (
-        <Card className="border-danger/20 bg-danger/10">
-          <p className="flex items-center gap-2 text-sm text-danger">
-            <AlertTriangle className="h-4 w-4" />
-            Failed to load overview data.
-          </p>
-        </Card>
+        <ErrorCard message="Failed to load overview data." />
       ) : kpiList.length === 0 ? (
         <EmptyState
           icon={BarChart3}
@@ -158,9 +168,6 @@ export default function Overview() {
                 title={kpi.label}
                 value={kpi.value}
                 trend={{ value: kpi.trend, label: kpi.trend_label }}
-                // Churn's trend is a count of high/critical-risk accounts —
-                // a rising number is bad, so don't paint it green.
-                trendTone={kpi.label === 'Churn Rate' ? 'inverse' : 'auto'}
                 className={`animate-fade-in-up stagger-${i + 3}`}
               />
             ))}
@@ -177,9 +184,9 @@ export default function Overview() {
               <Zap className="h-3 w-3" />
               Generated summary
             </span>
-            {narrative && !narrativeLoading && (
+            {narrative?.generated_at && !narrativeLoading && (
               <span className="text-[11px] text-[rgba(255,255,255,0.56)]">
-                Updated {new Date(narrative.generated_at).toLocaleString()}
+                Generated {new Date(narrative.generated_at).toLocaleString()}
               </span>
             )}
           </div>
@@ -195,7 +202,7 @@ export default function Overview() {
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-text-accent)]">
                   Executive significance
                 </p>
-                <p className="mt-2 text-sm leading-6 text-[rgba(255,255,255,0.86)]">
+                <p className="mt-2 whitespace-pre-line text-sm leading-6 text-[rgba(255,255,255,0.86)]">
                   {narrative.executive_summary}
                 </p>
               </div>
@@ -293,14 +300,8 @@ export default function Overview() {
                   className="flex items-center justify-between gap-4 rounded-lg bg-[rgba(255,255,255,0.04)] px-3 py-2.5"
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
-                    {run.status === 'completed' ? (
-                      <CheckCircle className="h-3.5 w-3.5 text-[var(--color-success)]" />
-                    ) : run.status === 'failed' ? (
-                      <AlertTriangle className="h-3.5 w-3.5 text-[var(--color-danger)]" />
-                    ) : (
-                      <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-[rgba(255,255,255,0.1)] border-t-[var(--color-primary-400)]" />
-                    )}
-                    <span className="truncate text-xs font-medium text-[rgba(255,255,255,0.78)]">
+                    <RunStatusIcon status={run.status} />
+                    <span className="truncate text-xs font-medium capitalize text-[rgba(255,255,255,0.78)]">
                       {run.agent_name}
                     </span>
                   </div>

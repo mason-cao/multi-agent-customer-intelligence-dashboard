@@ -1,6 +1,7 @@
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import { CHART_COLORS, AXIS_STYLE, GRID_STYLE, TOOLTIP_STYLE } from '../../components/charts';
 import type { QueryResult } from '../../types';
+import { humanize as humanizeKey } from '../../utils/formatters';
 
 const DIST_FIELD: Record<string, { label: string; value: string }> = {
   churn_by_segment: { label: 'segment_name', value: 'avg_churn_prob' },
@@ -9,10 +10,6 @@ const DIST_FIELD: Record<string, { label: string; value: string }> = {
   recommendation_dist: { label: 'action_label', value: 'count' },
   ticket_topics: { label: 'category', value: 'count' },
 };
-
-function humanizeKey(key: string): string {
-  return key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-}
 
 function formatNumber(key: string, value: number): string {
   const k = key.toLowerCase();

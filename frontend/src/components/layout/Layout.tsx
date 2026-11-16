@@ -3,6 +3,7 @@ import { Outlet, useLocation, Navigate } from 'react-router-dom';
 import { AlertTriangle } from 'lucide-react';
 import Sidebar from './Sidebar';
 import Header from './Header';
+import AppBackground from './AppBackground';
 import ErrorBoundary from '../ErrorBoundary';
 import GenerationView from '../../pages/GenerationView';
 import { useActiveWorkspace } from '../../contexts/workspaceContextValue';
@@ -23,22 +24,6 @@ function DegradedBanner({ warnings }: { warnings: string | null }) {
         {items.length > 0 && ` (${items.join('; ')})`}
       </p>
     </div>
-  );
-}
-
-function BackgroundSystem() {
-  return (
-    <>
-      <div className="bg-orbs">
-        <div className="bg-orb bg-orb--1" />
-        <div className="bg-orb bg-orb--2" />
-        <div className="bg-orb bg-orb--3" />
-        <div className="bg-orb bg-orb--4" />
-        <div className="bg-orb bg-orb--5" />
-        <div className="bg-orb bg-orb--6" />
-      </div>
-      <div className="bg-vignette" />
-    </>
   );
 }
 
@@ -66,7 +51,7 @@ export default function Layout() {
   if (isLoading) {
     return (
       <div className="flex h-screen items-center justify-center bg-app-gradient">
-        <BackgroundSystem />
+        <AppBackground />
         <div className="relative z-10 h-8 w-8 animate-spin rounded-full border-[3px] border-[rgba(255,255,255,0.10)] border-t-[var(--color-primary-400)]" />
       </div>
     );
@@ -89,7 +74,7 @@ export default function Layout() {
 
   return (
     <div className="relative min-h-screen bg-app-gradient">
-      <BackgroundSystem />
+      <AppBackground />
       <div className="relative z-10 flex min-h-screen w-full flex-col md:h-screen md:flex-row md:overflow-hidden">
         <Sidebar disabled={showGeneration} />
         <div className="flex min-w-0 flex-1 flex-col md:h-screen">

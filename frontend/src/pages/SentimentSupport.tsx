@@ -1,4 +1,4 @@
-import { MessageCircle, AlertTriangle, Hash, FileText } from 'lucide-react';
+import { MessageCircle, Hash, FileText } from 'lucide-react';
 import {
   PieChart,
   Pie,
@@ -17,13 +17,11 @@ import Card from '../components/shared/Card';
 import StatCard from '../components/shared/StatCard';
 import ChartCard from '../components/shared/ChartCard';
 import EmptyState from '../components/shared/EmptyState';
+import ErrorCard from '../components/shared/ErrorCard';
+import Skeleton from '../components/shared/Skeleton';
 import { useSentimentSummary } from '../api/hooks';
 import { SENTIMENT_COLORS, PALETTE } from '../utils/colors';
 import { AXIS_STYLE, GRID_STYLE, TOOLTIP_STYLE } from '../components/charts';
-
-function Skeleton({ className = '' }: { className?: string }) {
-  return <div className={`rounded-md shimmer ${className}`} />;
-}
 
 const LABEL_ORDER = ['very_positive', 'positive', 'neutral', 'negative', 'very_negative'];
 
@@ -99,12 +97,7 @@ export default function SentimentSupport() {
           </div>
         </div>
       ) : isError ? (
-        <Card className="border-danger/20 bg-danger/10">
-          <p className="flex items-center gap-2 text-sm text-danger">
-            <AlertTriangle className="h-4 w-4" />
-            Failed to load sentiment data.
-          </p>
-        </Card>
+        <ErrorCard message="Failed to load sentiment data." />
       ) : !summary ? (
         <EmptyState
           icon={MessageCircle}

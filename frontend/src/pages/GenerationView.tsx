@@ -46,16 +46,16 @@ export default function GenerationView({
     return () => clearTimeout(timer);
   }, [isComplete, countdown, navigate, onComplete]);
 
-  const stageIndex = workspace.stage_index ?? 0;
-  const totalStages = workspace.total_stages ?? 14;
+  // Progress is positioned by the backend's numeric stage index, which lines
+  // up with STAGE_ORDER. Matching on the stage's display name instead meant a
+  // reworded label on the server left every row stuck on "pending".
+  const lastStage = STAGE_ORDER.length - 1;
+  const stageIndex = Math.min(Math.max(workspace.stage_index ?? 0, 0), lastStage);
+  const totalStages = workspace.total_stages ?? lastStage;
   const progress = isComplete
     ? 100
     : Math.min(100, Math.max(0, Math.round((stageIndex / Math.max(totalStages, 1)) * 100)));
-  const currentStage = workspace.current_stage ?? 'Initializing workspace';
-  const currentMeta = getStageMeta(currentStage);
-
-  // Determine which index in STAGE_ORDER matches current_stage
-  const currentOrderIndex = STAGE_ORDER.indexOf(currentStage);
+  const currentMeta = getStageMeta(STAGE_ORDER[stageIndex]);
 
   const dataStages = STAGE_ORDER.filter(
     (s) => getStageMeta(s).group === 'data'
@@ -69,8 +69,8 @@ export default function GenerationView({
   ): 'completed' | 'current' | 'pending' {
     if (isComplete) return 'completed';
     const idx = STAGE_ORDER.indexOf(stageName);
-    if (idx < currentOrderIndex) return 'completed';
-    if (idx === currentOrderIndex) return 'current';
+    if (idx < stageIndex) return 'completed';
+    if (idx === stageIndex) return 'current';
     return 'pending';
   }
 
@@ -253,13 +253,8 @@ export default function GenerationView({
             Data Generation
           </p>
           <div className="mt-2">
-            {dataStages.map((stage, i) => (
-              <StageRow
-                key={stage}
-                stageName={stage}
-                status={getStageStatus(stage)}
-                isFirst={i === 0}
-              />
+            {dataStages.map((stage) => (
+              <StageRow key={stage} stageName={stage} status={getStageStatus(stage)} />
             ))}
           </div>
 
@@ -269,13 +264,8 @@ export default function GenerationView({
             Modeling & Analysis
           </p>
           <div className="mt-2">
-            {analysisStages.map((stage, i) => (
-              <StageRow
-                key={stage}
-                stageName={stage}
-                status={getStageStatus(stage)}
-                isFirst={i === 0}
-              />
+            {analysisStages.map((stage) => (
+              <StageRow key={stage} stageName={stage} status={getStageStatus(stage)} />
             ))}
           </div>
         </div>

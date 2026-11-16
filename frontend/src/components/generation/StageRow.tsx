@@ -4,18 +4,16 @@ import { getStageMeta } from './stages';
 export default function StageRow({
   stageName,
   status,
-  isFirst,
 }: {
   stageName: string;
   status: 'completed' | 'current' | 'pending';
-  isFirst: boolean;
 }) {
   const meta = getStageMeta(stageName);
   const Icon = meta.icon;
 
   return (
     <div
-      className={`flex items-center gap-3 py-2 ${isFirst ? '' : ''} ${
+      className={`flex items-center gap-3 py-2 ${
         status === 'completed'
           ? 'opacity-60'
           : status === 'pending'

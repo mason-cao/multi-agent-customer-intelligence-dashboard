@@ -10,10 +10,8 @@ interface StatCardProps {
   title: string;
   value: string | number;
   icon?: LucideIcon;
+  /** `value` is a signed change (0 hides the arrow); `label` is its caption. */
   trend?: { value: number; label?: string };
-  /** How to color a positive trend: 'auto' = green (growth is good),
-   *  'inverse' = red (a rising value is bad, e.g. at-risk counts). */
-  trendTone?: 'auto' | 'inverse';
   sparkline?: { data: number[]; color?: string };
   variant?: 'default' | 'elevated' | 'hero';
   glowColor?: string;
@@ -25,19 +23,14 @@ export default function StatCard({
   value,
   icon: Icon,
   trend,
-  trendTone = 'auto',
   sparkline,
   variant = 'elevated',
   glowColor,
   className = '',
 }: StatCardProps) {
-  const trendIsGood =
-    trendTone === 'inverse' ? (trend?.value ?? 0) < 0 : (trend?.value ?? 0) > 0;
-  const trendColor = trendIsGood
-    ? 'var(--color-success)'
-    : 'var(--color-danger)';
-  const sparkColor =
-    sparkline?.color ?? (trendIsGood || (trend?.value ?? 0) === 0 ? PALETTE.success : PALETTE.danger);
+  const trendValue = trend?.value ?? 0;
+  const trendColor = trendValue > 0 ? 'var(--color-success)' : 'var(--color-danger)';
+  const sparkColor = sparkline?.color ?? (trendValue >= 0 ? PALETTE.success : PALETTE.danger);
 
   const sparkData = sparkline
     ? sparkline.data.map((v) => ({ value: v }))

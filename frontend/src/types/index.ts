@@ -1,23 +1,32 @@
-export interface Customer {
-  customer_id: string;
-  name: string;
-  email: string;
-  company: string;
-  industry: string;
-  company_size?: string;
-  plan_tier: string;
-  signup_date: string;
-  region: string;
-  acquisition_channel?: string;
-  is_churned: boolean;
-  churned_date: string | null;
-}
-
+// Overview
 export interface KpiData {
   label: string;
   value: string | number;
+  /** Signed change vs. the prior period; 0 when the KPI has no trend. */
   trend: number;
   trend_label: string;
+}
+
+export interface OverviewKpis {
+  total_customers: KpiData;
+  monthly_revenue: KpiData;
+  churn_risk: KpiData;
+  avg_sentiment: KpiData;
+  mrr_at_risk: KpiData;
+}
+
+export interface NarrativeMetric {
+  label: string;
+  value: string | number;
+}
+
+export interface OverviewNarrative {
+  executive_summary: string;
+  key_metrics: NarrativeMetric[];
+  highlights: string[];
+  concerns: string[];
+  /** When the NarrativeAgent wrote the summary; null for the fallback text. */
+  generated_at: string | null;
 }
 
 export interface TrendPoint {
@@ -34,7 +43,7 @@ export interface AgentRun {
   id: string;
   agent_name: string;
   run_id: string;
-  status: 'running' | 'completed' | 'failed' | 'partial';
+  status: 'completed' | 'failed' | 'partial';
   started_at: string;
   completed_at: string | null;
   duration_ms: number | null;
@@ -88,6 +97,8 @@ export interface RecommendationSummary {
 export interface RecommendationItem {
   recommendation_id: string;
   customer_id: string;
+  customer_name: string | null;
+  company: string | null;
   action_code: string;
   action_label: string;
   action_category: string;
