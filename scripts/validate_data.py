@@ -12,7 +12,6 @@ Usage:
 import os
 import sys
 
-import numpy as np
 import pandas as pd
 
 PROJ_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

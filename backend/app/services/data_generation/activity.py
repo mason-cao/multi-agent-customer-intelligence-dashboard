@@ -1,160 +1,181 @@
-from datetime import datetime, timedelta
+"""Orders, behavioral events, and campaigns for a generated customer base."""
+
+from collections.abc import Iterator
+from datetime import timedelta
+
 import numpy as np
 import pandas as pd
-from app.services.data_generation.definitions import END_DATE, MRR_BY_TIER, EVENT_TYPES, FEATURES, uid
+
+from app.services.data_generation.definitions import (
+    DATE_FORMAT,
+    EVENT_TYPE_WEIGHTS,
+    EVENT_TYPES,
+    FEATURES,
+    MRR_BY_TIER,
+    iter_lifetimes,
+    uid,
+    uids,
+)
+
+ORDER_CATEGORIES = ["base_subscription", "add_on", "professional_services", "overage"]
+ORDER_CATEGORY_WEIGHTS = [0.50, 0.25, 0.15, 0.10]
+ORDER_STATUSES = ["completed", "refunded", "failed"]
+ORDER_STATUS_WEIGHTS = [0.92, 0.05, 0.03]
+
+# Per company size: events per active day (low, high) and the number of
+# distinct features used (low inclusive, high exclusive). Enterprises log in
+# less often but use more of the product; startups are the reverse.
+EVENT_PROFILES = {
+    "enterprise": ((0.10, 0.40), (5, 10)),
+    "mid_market": ((0.15, 0.50), (3, 8)),
+    "smb": ((0.15, 0.50), (3, 8)),
+    "startup": ((0.30, 0.80), (2, 5)),
+}
+MIN_EVENTS_PER_CUSTOMER = 5
+# Events are the largest table by two orders of magnitude. Generating them a
+# few hundred customers at a time keeps peak memory flat as workspaces grow.
+EVENT_BATCH_CUSTOMERS = 400
 
 
 def generate_orders(
     customers: pd.DataFrame, rng: np.random.Generator
 ) -> pd.DataFrame:
-    """Generate ~40K orders correlated with customer profiles."""
+    """Orders spread over each customer's active lifetime, sized by plan tier."""
     rows = []
-    for _, c in customers.iterrows():
-        signup = datetime.strptime(c["signup_date"], "%Y-%m-%d")
-        end = (
-            datetime.strptime(c["churned_date"], "%Y-%m-%d")
-            if c["is_churned"]
-            else END_DATE
-        )
-        active_days = (end - signup).days
-        if active_days < 1:
-            continue
-
-        tier = c["plan_tier"]
+    for life in iter_lifetimes(customers):
+        tier = life.customer["plan_tier"]
         base_amount = MRR_BY_TIER.get(tier, 49)
-        if tier == "free":
-            num_orders = max(1, int(rng.poisson(2)))
-        else:
-            num_orders = max(1, int(rng.poisson(8)))
+        num_orders = max(1, int(rng.poisson(2 if tier == "free" else 8)))
 
         for _ in range(num_orders):
-            order_date = signup + timedelta(days=int(rng.uniform(0, active_days)))
-            # Seasonal multiplier — peaks in Jan and Sep
-            month = order_date.month
-            seasonal = 1.0 + 0.15 * np.cos(2 * np.pi * (month - 1) / 12)
-            amount = max(
-                0, base_amount * seasonal * rng.lognormal(0, 0.3)
-            )
-            categories = ["base_subscription", "add_on", "professional_services", "overage"]
-            cat_weights = [0.50, 0.25, 0.15, 0.10]
+            order_date = life.signup + timedelta(days=int(rng.uniform(0, life.active_days)))
+            # Seasonal swing of +/-15%, peaking in January.
+            seasonal = 1.0 + 0.15 * np.cos(2 * np.pi * (order_date.month - 1) / 12)
+            amount = max(0, base_amount * seasonal * rng.lognormal(0, 0.3))
 
             rows.append({
-                "order_id": uid(),
-                "customer_id": c["customer_id"],
-                "order_date": order_date.strftime("%Y-%m-%d"),
+                "order_id": uid(rng),
+                "customer_id": life.customer["customer_id"],
+                "order_date": order_date.strftime(DATE_FORMAT),
                 "amount": round(amount, 2),
-                "product_category": rng.choice(categories, p=cat_weights),
-                "status": rng.choice(
-                    ["completed", "refunded", "failed"], p=[0.92, 0.05, 0.03]
-                ),
+                "product_category": rng.choice(ORDER_CATEGORIES, p=ORDER_CATEGORY_WEIGHTS),
+                "status": rng.choice(ORDER_STATUSES, p=ORDER_STATUS_WEIGHTS),
             })
     return pd.DataFrame(rows)
+
 
 def generate_events(
     customers: pd.DataFrame, rng: np.random.Generator
-) -> pd.DataFrame:
-    rows = []
-    for _, c in customers.iterrows():
-        signup = datetime.strptime(c["signup_date"], "%Y-%m-%d")
-        end = (
-            datetime.strptime(c["churned_date"], "%Y-%m-%d")
-            if c["is_churned"]
-            else END_DATE
-        )
-        active_days = (end - signup).days
-        if active_days < 1:
-            continue
+) -> Iterator[pd.DataFrame]:
+    """Yield behavioral events in batches of customers.
 
-        is_churned = bool(c["is_churned"])
-        company_size = c["company_size"]
+    Every draw is vectorized across a whole batch. The row-at-a-time loop this
+    replaces spent most of a workspace's generation time here and held every
+    event in memory as a Python dict.
+    """
+    lifetimes = list(iter_lifetimes(customers))
+    for start in range(0, len(lifetimes), EVENT_BATCH_CUSTOMERS):
+        yield _event_batch(lifetimes[start:start + EVENT_BATCH_CUSTOMERS], rng)
 
-        # Enterprise: fewer logins, more feature breadth
-        # Startup: more logins, fewer features
-        if company_size == "enterprise":
-            events_per_day = rng.uniform(0.1, 0.4)
-            feature_breadth = rng.integers(5, 10)
-        elif company_size in ("mid_market", "smb"):
-            events_per_day = rng.uniform(0.15, 0.5)
-            feature_breadth = rng.integers(3, 8)
-        else:  # startup
-            events_per_day = rng.uniform(0.3, 0.8)
-            feature_breadth = rng.integers(2, 5)
 
-        num_events = max(5, int(events_per_day * active_days))
-        # Churned customers: declining activity pattern
-        used_features = list(rng.choice(FEATURES, size=feature_breadth, replace=False))
+def _event_batch(lifetimes: list, rng: np.random.Generator) -> pd.DataFrame:
+    n_customers = len(lifetimes)
+    active_days = np.array([life.active_days for life in lifetimes])
+    churned = np.array([life.is_churned for life in lifetimes])
+    profiles = [EVENT_PROFILES.get(life.customer["company_size"], EVENT_PROFILES["startup"])
+                for life in lifetimes]
+    rate_low, rate_high = np.array([rate for rate, _ in profiles]).T
+    breadth_low, breadth_high = np.array([breadth for _, breadth in profiles]).T
 
-        for i in range(num_events):
-            # For churned customers, cluster events earlier in their lifecycle
-            if is_churned:
-                day_offset = int(rng.beta(2, 5) * active_days)
-            else:
-                day_offset = int(rng.uniform(0, active_days))
+    events_per_day = rng.uniform(rate_low, rate_high)
+    feature_breadth = rng.integers(breadth_low, breadth_high)
+    event_counts = np.maximum(MIN_EVENTS_PER_CUSTOMER, (events_per_day * active_days).astype(int))
 
-            ts = signup + timedelta(
-                days=day_offset,
-                hours=int(rng.uniform(8, 20)),
-                minutes=int(rng.uniform(0, 60)),
-            )
+    # One entry per event, pointing back at its customer.
+    owner = np.repeat(np.arange(n_customers), event_counts)
+    total = len(owner)
 
-            event_type = rng.choice(EVENT_TYPES, p=[0.30, 0.25, 0.20, 0.10, 0.08, 0.07])
-            feature_name = rng.choice(used_features) if event_type == "feature_use" else None
-            session_dur = int(rng.exponential(300)) if event_type == "login" else None
+    # Retained customers are active evenly across their lifetime; churned
+    # customers front-load activity and fade out before they leave.
+    lifetime_fraction = np.where(churned[owner], rng.beta(2, 5, total), rng.uniform(0, 1, total))
+    day_offsets = (lifetime_fraction * active_days[owner]).astype(int)
+    signups = np.array([life.signup for life in lifetimes], dtype="datetime64[s]")
+    timestamps = (
+        signups[owner]
+        + day_offsets.astype("timedelta64[D]")
+        + rng.integers(8, 20, total).astype("timedelta64[h]")
+        + rng.integers(0, 60, total).astype("timedelta64[m]")
+    )
 
-            rows.append({
-                "event_id": uid(),
-                "customer_id": c["customer_id"],
-                "timestamp": ts.strftime("%Y-%m-%dT%H:%M:%S"),
-                "event_type": event_type,
-                "feature_name": feature_name,
-                "session_duration_sec": session_dur,
-                "metadata": None,
-            })
-    return pd.DataFrame(rows)
+    event_types = np.array(EVENT_TYPES)[rng.choice(len(EVENT_TYPES), size=total, p=EVENT_TYPE_WEIGHTS)]
+    is_feature_use = event_types == "feature_use"
+    is_login = event_types == "login"
+
+    # Each customer uses a fixed random subset of features: shuffle the catalog
+    # per customer and let each event pick among that customer's first N.
+    features = np.array(FEATURES)
+    shuffled = rng.permuted(np.tile(np.arange(len(features)), (n_customers, 1)), axis=1)
+    feature_slot = (rng.uniform(0, 1, total) * feature_breadth[owner]).astype(int)
+    feature_names = np.where(is_feature_use, features[shuffled[owner, feature_slot]], None)
+
+    session_seconds = np.where(is_login, rng.exponential(300, total).astype(int), None)
+    customer_ids = np.array([life.customer["customer_id"] for life in lifetimes])
+
+    return pd.DataFrame({
+        "event_id": uids(rng, total),
+        "customer_id": customer_ids[owner],
+        "timestamp": np.datetime_as_string(timestamps, unit="s"),
+        "event_type": event_types,
+        "feature_name": feature_names,
+        "session_duration_sec": session_seconds,
+        "metadata": None,
+    })
+
+
+CAMPAIGNS = [
+    ("Q3 2024 Retention Push", "email", "At Risk", "2024-08-01", "2024-08-31"),
+    ("Enterprise Onboarding Webinar", "webinar", "New Customers", "2024-09-15", "2024-09-15"),
+    ("Holiday Discount 2024", "discount", "Hibernating", "2024-11-25", "2024-12-31"),
+    ("New Year Kickoff", "email", "Loyal Customers", "2025-01-05", "2025-01-20"),
+    ("Feature Launch Announcement", "in_app", "Champions", "2025-02-10", "2025-02-28"),
+    ("Spring Re-engagement", "email", "At Risk", "2025-03-01", "2025-03-31"),
+    ("Q2 Upsell Campaign", "email", "Loyal Customers", "2025-04-15", "2025-05-15"),
+    ("Customer Success Check-in", "email", "Champions", "2025-05-01", "2025-05-31"),
+    ("Mid-Year Review Webinar", "webinar", "New Customers", "2025-06-15", "2025-06-15"),
+    ("Summer Promo", "discount", "Hibernating", "2025-07-01", "2025-07-31"),
+    ("Back to Business", "email", "At Risk", "2025-09-01", "2025-09-30"),
+    ("Product Update Blast", "in_app", "Champions", "2025-09-15", "2025-09-30"),
+    ("Q4 Retention Sprint", "email", "At Risk", "2025-10-01", "2025-10-31"),
+    ("Black Friday Deal", "discount", "Hibernating", "2025-11-24", "2025-11-30"),
+    ("Year-End Review", "email", "Loyal Customers", "2025-12-01", "2025-12-15"),
+    ("Referral Program Launch", "in_app", "Champions", "2024-10-01", "2024-10-31"),
+    ("Startup Accelerator", "webinar", "New Customers", "2024-11-15", "2024-11-15"),
+    ("API Workshop", "webinar", "Champions", "2025-01-20", "2025-01-20"),
+    ("Win-Back Campaign", "email", "Hibernating", "2025-03-15", "2025-04-15"),
+    ("Enterprise Expansion", "email", "Loyal Customers", "2025-04-01", "2025-04-30"),
+    ("Health Check Outreach", "email", "At Risk", "2025-06-01", "2025-06-30"),
+    ("New Feature Beta", "in_app", "Champions", "2025-07-15", "2025-08-15"),
+    ("Training Series", "webinar", "New Customers", "2025-08-01", "2025-08-31"),
+    ("Loyalty Rewards", "in_app", "Champions", "2025-10-15", "2025-11-15"),
+    ("End of Year Renewal Push", "email", "At Risk", "2025-12-01", "2025-12-31"),
+]
+
 
 def generate_campaigns(rng: np.random.Generator) -> pd.DataFrame:
-    campaign_defs = [
-        ("Q3 2024 Retention Push", "email", "At Risk", "2024-08-01", "2024-08-31"),
-        ("Enterprise Onboarding Webinar", "webinar", "New Customers", "2024-09-15", "2024-09-15"),
-        ("Holiday Discount 2024", "discount", "Hibernating", "2024-11-25", "2024-12-31"),
-        ("New Year Kickoff", "email", "Loyal Customers", "2025-01-05", "2025-01-20"),
-        ("Feature Launch Announcement", "in_app", "Champions", "2025-02-10", "2025-02-28"),
-        ("Spring Re-engagement", "email", "At Risk", "2025-03-01", "2025-03-31"),
-        ("Q2 Upsell Campaign", "email", "Loyal Customers", "2025-04-15", "2025-05-15"),
-        ("Customer Success Check-in", "email", "Champions", "2025-05-01", "2025-05-31"),
-        ("Mid-Year Review Webinar", "webinar", "New Customers", "2025-06-15", "2025-06-15"),
-        ("Summer Promo", "discount", "Hibernating", "2025-07-01", "2025-07-31"),
-        ("Back to Business", "email", "At Risk", "2025-09-01", "2025-09-30"),
-        ("Product Update Blast", "in_app", "Champions", "2025-09-15", "2025-09-30"),
-        ("Q4 Retention Sprint", "email", "At Risk", "2025-10-01", "2025-10-31"),
-        ("Black Friday Deal", "discount", "Hibernating", "2025-11-24", "2025-11-30"),
-        ("Year-End Review", "email", "Loyal Customers", "2025-12-01", "2025-12-15"),
-        ("Referral Program Launch", "in_app", "Champions", "2024-10-01", "2024-10-31"),
-        ("Startup Accelerator", "webinar", "New Customers", "2024-11-15", "2024-11-15"),
-        ("API Workshop", "webinar", "Champions", "2025-01-20", "2025-01-20"),
-        ("Win-Back Campaign", "email", "Hibernating", "2025-03-15", "2025-04-15"),
-        ("Enterprise Expansion", "email", "Loyal Customers", "2025-04-01", "2025-04-30"),
-        ("Health Check Outreach", "email", "At Risk", "2025-06-01", "2025-06-30"),
-        ("New Feature Beta", "in_app", "Champions", "2025-07-15", "2025-08-15"),
-        ("Training Series", "webinar", "New Customers", "2025-08-01", "2025-08-31"),
-        ("Loyalty Rewards", "in_app", "Champions", "2025-10-15", "2025-11-15"),
-        ("End of Year Renewal Push", "email", "At Risk", "2025-12-01", "2025-12-31"),
-    ]
-
+    """A fixed campaign calendar with randomized reach and conversion."""
     rows = []
-    for name, ctype, segment, start, end in campaign_defs:
+    for name, campaign_type, segment, start, end in CAMPAIGNS:
         targeted = int(rng.uniform(200, 1200))
-        conv = float(rng.uniform(0.03, 0.25))
-        engaged = int(targeted * conv)
+        conversion = float(rng.uniform(0.03, 0.25))
         rows.append({
-            "campaign_id": uid(),
+            "campaign_id": uid(rng),
             "name": name,
-            "type": ctype,
+            "type": campaign_type,
             "start_date": start,
             "end_date": end,
             "target_segment": segment,
             "customers_targeted": targeted,
-            "customers_engaged": engaged,
-            "conversion_rate": round(conv, 4),
+            "customers_engaged": int(targeted * conversion),
+            "conversion_rate": round(conversion, 4),
         })
     return pd.DataFrame(rows)

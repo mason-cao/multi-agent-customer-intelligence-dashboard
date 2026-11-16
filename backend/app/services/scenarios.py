@@ -2,6 +2,7 @@
 
 import random
 
+from app.services.data_generation.definitions import INDUSTRIES
 
 SCENARIOS = {
     "velocity_saas": {
@@ -48,17 +49,13 @@ _RANDOM_SUFFIXES = [
     "Labs", "Systems", "Solutions", "Group", "Technologies",
     "Analytics", "Networks", "Digital", "Dynamics", "Platforms",
 ]
-_RANDOM_INDUSTRIES = [
-    "Technology", "Healthcare", "Finance", "Retail",
-    "Manufacturing", "Education", "Media", "Logistics",
-]
 
 
 def generate_random_scenario() -> dict:
     """Generate a bounded random company scenario configuration."""
     rng = random.Random()
     company_name = f"{rng.choice(_RANDOM_PREFIXES)} {rng.choice(_RANDOM_SUFFIXES)}"
-    industry = rng.choice(_RANDOM_INDUSTRIES)
+    industry = rng.choice(INDUSTRIES)
     customer_count = rng.choice([300, 500, 800, 1000, 1500, 2000, 3000, 4000, 5000, 6000])
     churn_rate = round(rng.uniform(0.06, 0.25), 2)
     include_outage = rng.choice([True, False])
@@ -80,5 +77,3 @@ def generate_random_scenario() -> dict:
         "profile": profile,
         "seed": seed,
     }
-
-
