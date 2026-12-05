@@ -25,8 +25,13 @@ def generate_dataset(
     seed: int = 42,
     on_stage: Callable[[int, str], None] | None = None,
     include_outage: bool = True,
+    checkpoint: Callable[[], None] | None = None,
 ) -> dict[str, int]:
-    """Append a complete dataset in one transaction; failures leave existing rows intact."""
+    """Append a complete dataset in one transaction; failures leave existing rows intact.
+
+    `checkpoint` runs between stages and between batches of a large table; it
+    stops generation by raising, which rolls the whole dataset back.
+    """
     import app.models  # noqa: F401 — register table definitions
 
     rng = np.random.default_rng(seed)
@@ -59,6 +64,8 @@ def generate_dataset(
             frames = [produced] if isinstance(produced, pd.DataFrame) else produced
             counts[table] = 0
             for frame in frames:
+                if checkpoint:
+                    checkpoint()
                 frame.to_sql(table, connection, if_exists="append", index=False)
                 counts[table] += len(frame)
     return counts

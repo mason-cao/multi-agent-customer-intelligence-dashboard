@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { afterEach, beforeEach, test } from 'node:test';
-import api, { getWorkspaceCredentials } from '../src/api/client';
+import api, { downloadFile, getWorkspaceCredentials } from '../src/api/client';
 import { ApiError, getApiErrorDetail, getApiErrorStatus } from '../src/api/errors';
 import { clearDashboardQueries } from '../src/api/workspaceQueries';
 import { QueryClient } from '@tanstack/react-query';
@@ -48,6 +48,21 @@ test('requests send credentials, JSON, and the caller cancellation signal', asyn
     return Response.json({ answer: 'ok' });
   };
   assert.deepEqual(await api.post('/query', { question: 'summary' }, { signal: controller.signal }), { answer: 'ok' });
+});
+
+test('an owner without a workspace token still names the workspace', async () => {
+  // Opening a workspace as owner used to rotate its token, signing out every
+  // other browser that had it. The owner passcode now authorizes the read.
+  storage.delete(WORKSPACE_TOKEN);
+  storage.set(ADMIN_TOKEN_STORAGE_KEY, 'owner-token');
+  globalThis.fetch = async (_url, init) => {
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get('X-Workspace-ID'), 'workspace-a');
+    assert.equal(headers.get('X-Workspace-Token'), null);
+    assert.equal(headers.get('X-Admin-Token'), 'owner-token');
+    return Response.json({ ok: true });
+  };
+  assert.deepEqual(await api.get('/overview/kpis'), { ok: true });
 });
 
 test('a delayed missing-workspace response cannot clear a newly selected workspace', async () => {
@@ -125,4 +140,29 @@ test('clearing one workspace cancels its in-flight requests and preserves other 
   assert.deepEqual(client.getQueryData(['dashboard', 'workspace-b', 'customers']), ['keep']);
   assert.deepEqual(client.getQueryData(['query', 'suggestions']), ['keep']);
   client.clear();
+});
+
+test('downloads send the workspace credentials and hand the file to the saver', async () => {
+  globalThis.fetch = async (url, init) => {
+    assert.equal(url, '/api/churn/at-risk/export');
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get('X-Workspace-ID'), 'workspace-a');
+    assert.equal(headers.get('X-Workspace-Token'), 'token-a');
+    return new Response('customer_id\nc1\n', { headers: { 'Content-Type': 'text/csv' } });
+  };
+  const saved: { text: string; filename: string }[] = [];
+  await downloadFile('/churn/at-risk/export', 'at-risk.csv', async (blob, filename) => {
+    saved.push({ text: await blob.text(), filename });
+  });
+  assert.deepEqual(saved, [{ text: 'customer_id\nc1\n', filename: 'at-risk.csv' }]);
+});
+
+test('a failed download raises the API error instead of saving an error page', async () => {
+  globalThis.fetch = async () => Response.json({ detail: 'Workspace token required' }, { status: 401 });
+  let saved = false;
+  await assert.rejects(
+    downloadFile('/recommendations/export', 'recs.csv', () => { saved = true; }),
+    (error: unknown) => getApiErrorStatus(error) === 401,
+  );
+  assert.equal(saved, false);
 });

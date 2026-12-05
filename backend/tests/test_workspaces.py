@@ -546,3 +546,58 @@ def test_regeneration_blocks_dashboard_reads_before_removing_database(monkeypatc
 
     assert prepare_for_regeneration(workspace.id)
     assert status_when_removed == ["generating"]
+
+
+@pytest.mark.asyncio
+async def test_owner_reads_dashboards_without_rotating_the_workspace_token(client):
+    """Opening a workspace as owner used to rotate its token, which signed out
+    every other browser holding it."""
+    from tests.helpers import workspace_session
+
+    create = await client.post("/api/workspaces", headers=ADMIN_HEADERS, json={
+        "name": "Owner Read Test", "scenario": "velocity_saas",
+    })
+    ws_id, token = create.json()["id"], create.json()["access_token"]
+    workspace_session(ws_id).close()
+
+    as_owner = await client.get(
+        "/api/overview/kpis", headers={"X-Workspace-ID": ws_id, **ADMIN_HEADERS},
+    )
+    with_token = await client.get(
+        "/api/overview/kpis", headers={"X-Workspace-ID": ws_id, "X-Workspace-Token": token},
+    )
+    wrong_owner = await client.get(
+        "/api/overview/kpis", headers={"X-Workspace-ID": ws_id, "X-Admin-Token": "wrong"},
+    )
+
+    assert as_owner.status_code == 200
+    assert with_token.status_code == 200
+    assert wrong_owner.status_code == 403
+
+
+def test_sqlite_engines_use_write_ahead_logging_and_wait_for_locks(tmp_path):
+    """The generation thread writes progress while requests read; with WAL,
+    readers no longer block on the writer, and a busy writer is waited for."""
+    from app.db.sqlite import BUSY_TIMEOUT_SECONDS, create_sqlite_engine
+
+    engine = create_sqlite_engine(tmp_path / "wal.db")
+    with engine.connect() as connection:
+        journal_mode = connection.exec_driver_sql("PRAGMA journal_mode").scalar()
+        busy_timeout_ms = connection.exec_driver_sql("PRAGMA busy_timeout").scalar()
+    engine.dispose()
+
+    assert journal_mode == "wal"
+    assert busy_timeout_ms == BUSY_TIMEOUT_SECONDS * 1000
+
+
+def test_workspace_engines_are_built_with_the_shared_sqlite_settings(test_data_dir):
+    from app.db.workspace_db import dispose_workspace_engine, get_workspace_engine
+
+    engine = get_workspace_engine("0123456789ab")
+    try:
+        with engine.connect() as connection:
+            assert connection.exec_driver_sql("PRAGMA journal_mode").scalar() == "wal"
+    finally:
+        dispose_workspace_engine("0123456789ab")
+        for suffix in ("", "-wal", "-shm"):
+            (test_data_dir / "workspaces" / f"0123456789ab.db{suffix}").unlink(missing_ok=True)

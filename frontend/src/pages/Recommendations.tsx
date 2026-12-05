@@ -10,6 +10,7 @@ import {
   Cell,
 } from 'recharts';
 import PageHeader from '../components/shared/PageHeader';
+import ExportButton from '../components/shared/ExportButton';
 import Card from '../components/shared/Card';
 import ChartCard from '../components/shared/ChartCard';
 import EmptyState from '../components/shared/EmptyState';
@@ -164,6 +165,7 @@ export default function Recommendations() {
               description="Sorted by priority first, then urgency score."
               icon={ArrowUpRight}
               className="animate-fade-in-up stagger-5 xl:col-span-2"
+              actions={<ExportButton path="/recommendations/export" filename="recommendations.csv" label="Export all" />}
             >
               <div className="overflow-x-auto">
                 <table className="metric-table min-w-[960px] text-left text-sm">

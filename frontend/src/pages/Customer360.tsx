@@ -9,6 +9,7 @@ import { useCustomers } from '../api/hooks';
 import Badge from '../components/shared/Badge';
 import { SEGMENT_COLORS, RISK_COLORS, PALETTE } from '../utils/colors';
 import { formatCurrency } from '../utils/formatters';
+import CustomerDetailPanel from '../components/customers/CustomerDetailPanel';
 
 const PAGE_SIZE = 25;
 const SEARCH_DEBOUNCE_MS = 300;
@@ -17,6 +18,7 @@ export default function Customer360() {
   const [page, setPage] = useState(0);
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
   // Debounce typing, and reset to page 1 whenever the filter changes.
   useEffect(() => {
@@ -37,7 +39,7 @@ export default function Customer360() {
     <div>
       <PageHeader
         title="Customer 360 Explorer"
-        description="Browse enriched customer profiles with segment, churn, and sentiment signals"
+        description="Browse enriched customer profiles. Select one to see why it was scored and segmented as it was."
       />
 
       {isLoading ? (
@@ -132,7 +134,13 @@ export default function Customer360() {
                   {data.customers.map((c) => (
                     <tr
                       key={c.customer_id}
-                      className="border-b border-white/[0.06] last:border-0 transition-colors hover:bg-white/5"
+                      onClick={() => setSelectedId(c.customer_id)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') setSelectedId(c.customer_id);
+                      }}
+                      tabIndex={0}
+                      aria-label={`Show details for ${c.name}`}
+                      className="cursor-pointer border-b border-white/[0.06] last:border-0 transition-colors hover:bg-white/5 focus:bg-white/5 focus:outline-none"
                     >
                       <td className="py-2.5 font-medium text-white">
                         {c.name}
@@ -236,6 +244,10 @@ export default function Customer360() {
             </div>
           </Card>
         </>
+      )}
+
+      {selectedId && (
+        <CustomerDetailPanel customerId={selectedId} onClose={() => setSelectedId(null)} />
       )}
     </div>
   );

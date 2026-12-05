@@ -34,33 +34,74 @@ function handleMissingWorkspace(error: ApiError, path: string, workspace?: Works
   window.dispatchEvent(new CustomEvent(WORKSPACE_MISSING_EVENT, { detail: { workspaceId: workspace.id } }));
 }
 
-export async function request<T>(path: string, options: RequestOptions = {}, body?: unknown): Promise<T> {
-  const { workspace = getWorkspaceCredentials(), ...init } = options;
-  const headers = new Headers(init.headers);
-  headers.set('Accept', 'application/json');
-  if (body !== undefined) headers.set('Content-Type', 'application/json');
+/** Headers that identify the caller: the owner passcode and the workspace. */
+function credentialHeaders(workspace?: WorkspaceCredentials, base?: HeadersInit): Headers {
+  const headers = new Headers(base);
   // Only a passcode the owner entered in this browser. A build-time env token
   // would be compiled into the public bundle for every visitor.
   const adminToken = localStorage.getItem(ADMIN_TOKEN_STORAGE_KEY);
   if (adminToken) headers.set('X-Admin-Token', adminToken);
-  if (workspace?.id && workspace.token) {
+  if (workspace?.id) {
     headers.set('X-Workspace-ID', workspace.id);
-    headers.set('X-Workspace-Token', workspace.token);
+    // Without a token, the owner passcode above authorizes the request.
+    if (workspace.token) headers.set('X-Workspace-Token', workspace.token);
   }
-  const response = await fetch(`/api${path}`, {
-    ...init, headers, body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  return headers;
+}
+
+async function apiError(response: Response, path: string, workspace?: WorkspaceCredentials): Promise<ApiError> {
   const raw = await response.text();
   let data: unknown = raw || undefined;
   if (raw) {
     try { data = JSON.parse(raw); } catch { /* Proxies may return a plain-text error. */ }
   }
-  if (!response.ok) {
-    const error = new ApiError(response.status, data);
-    handleMissingWorkspace(error, path, workspace);
-    throw error;
+  const error = new ApiError(response.status, data);
+  handleMissingWorkspace(error, path, workspace);
+  return error;
+}
+
+export async function request<T>(path: string, options: RequestOptions = {}, body?: unknown): Promise<T> {
+  const { workspace = getWorkspaceCredentials(), ...init } = options;
+  const headers = credentialHeaders(workspace, init.headers);
+  headers.set('Accept', 'application/json');
+  // A FormData body (file upload) carries its own multipart content type.
+  const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
+  if (body !== undefined && !isForm) headers.set('Content-Type', 'application/json');
+  const response = await fetch(`/api${path}`, {
+    ...init,
+    headers,
+    body: body === undefined ? undefined : isForm ? (body as FormData) : JSON.stringify(body),
+  });
+  if (!response.ok) throw await apiError(response, path, workspace);
+  const raw = await response.text();
+  let data: unknown = raw || undefined;
+  if (raw) {
+    try { data = JSON.parse(raw); } catch { /* Proxies may return a plain-text body. */ }
   }
   return data as T;
+}
+
+function saveBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+/** Fetch a file from the API with the usual credentials and save it. */
+export async function downloadFile(
+  path: string,
+  filename: string,
+  save: (blob: Blob, filename: string) => void | Promise<void> = saveBlob,
+): Promise<void> {
+  const workspace = getWorkspaceCredentials();
+  const response = await fetch(`/api${path}`, { headers: credentialHeaders(workspace) });
+  if (!response.ok) throw await apiError(response, path, workspace);
+  await save(await response.blob(), filename);
 }
 
 const api = {

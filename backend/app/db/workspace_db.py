@@ -13,8 +13,9 @@ import re
 import threading
 from pathlib import Path
 
-from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
+
+from app.db.sqlite import create_sqlite_engine
 
 # ── Paths ───────────────────────────────────────────────────────
 DATA_DIR = Path(__file__).resolve().parent.parent.parent.parent / "data"
@@ -23,7 +24,7 @@ METADATA_DB_PATH = DATA_DIR / "workspaces.db"
 WORKSPACE_ID_PATTERN = re.compile(r"^[a-f0-9]{12}$")
 
 # ── Metadata database (workspace records) ──────────────────────
-metadata_engine = create_engine(f"sqlite:///{METADATA_DB_PATH}", echo=False)
+metadata_engine = create_sqlite_engine(METADATA_DB_PATH)
 MetadataSession = sessionmaker(bind=metadata_engine)
 
 
@@ -67,7 +68,7 @@ def _get_workspace_database(workspace_id: str):
     with _ENGINE_LOCK:
         cached = _ENGINE_CACHE.get(workspace_id)
         if cached is None:
-            engine = create_engine(f"sqlite:///{db_path}", echo=False)
+            engine = create_sqlite_engine(db_path)
             cached = (engine, sessionmaker(bind=engine))
             _ENGINE_CACHE[workspace_id] = cached
     return cached

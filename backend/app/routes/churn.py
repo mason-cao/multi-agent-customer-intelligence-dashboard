@@ -1,4 +1,3 @@
-import json
 from collections import defaultdict
 
 from fastapi import APIRouter, Depends, Query
@@ -9,7 +8,15 @@ from app.db.database import get_db
 from app.models.churn_prediction import ChurnPrediction
 from app.models.customer import Customer
 from app.models.subscription import Subscription
-from app.schemas.churn import AtRiskCustomer, ChurnDistribution, FeatureImportance
+from app.schemas.churn import (
+    AtRiskCustomer,
+    ChurnDistribution,
+    ChurnModelCard,
+    FeatureImportance,
+)
+from app.services.churn_model import build_churn_model_card
+from app.services.exports import at_risk_csv, csv_attachment
+from app.services.risk_factors import parse_risk_factors
 from app.utils.error_handling import handle_errors
 
 router = APIRouter(prefix="/api/churn", tags=["churn"])
@@ -27,18 +34,6 @@ def _customer_mrr(db: Session):
         .group_by(Subscription.customer_id)
         .subquery()
     )
-
-
-def _parse_risk_factors(raw_value) -> list[dict]:
-    """Parse risk-factor JSON defensively for dashboard routes."""
-    try:
-        factors = json.loads(raw_value) if isinstance(raw_value, str) else raw_value
-    except (json.JSONDecodeError, TypeError):
-        return []
-
-    if not isinstance(factors, list):
-        return []
-    return [factor for factor in factors if isinstance(factor, dict)]
 
 
 @router.get("/distribution", response_model=list[ChurnDistribution])
@@ -103,7 +98,7 @@ def get_at_risk_customers(
 
     result = []
     for r in rows:
-        factors = _parse_risk_factors(r.top_risk_factors)
+        factors = parse_risk_factors(r.top_risk_factors)
         top_factor = factors[0].get("descriptor") if factors else None
         result.append(
             {
@@ -132,7 +127,7 @@ def get_feature_importance(db: Session = Depends(get_db)):
 
     impacts: defaultdict[str, list[float]] = defaultdict(list)
     for (factors_json,) in rows:
-        for factor in _parse_risk_factors(factors_json):
+        for factor in parse_risk_factors(factors_json):
             try:
                 impact = abs(float(factor.get("importance", 0)))
             except (TypeError, ValueError):
@@ -146,3 +141,17 @@ def get_feature_importance(db: Session = Depends(get_db)):
         ),
         key=lambda item: -item["importance"],
     )
+
+
+@router.get("/model", response_model=ChurnModelCard)
+@handle_errors("get_churn_model")
+def get_churn_model(db: Session = Depends(get_db)):
+    """The latest churn model's horizon, ROC-AUC, training size, and top drivers."""
+    return build_churn_model_card(db)
+
+
+@router.get("/at-risk/export")
+@handle_errors("export_at_risk_customers")
+def export_at_risk_customers(db: Session = Depends(get_db)):
+    """CSV of every scored customer, riskiest first, with their next action."""
+    return csv_attachment(at_risk_csv(db), "at-risk-customers.csv")

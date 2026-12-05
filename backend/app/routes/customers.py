@@ -1,6 +1,6 @@
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
@@ -10,7 +10,8 @@ from app.models.customer import Customer
 from app.models.customer_feature import CustomerFeature
 from app.models.customer_segment import CustomerSegment
 from app.models.sentiment_result import SentimentResult
-from app.schemas.customer import CustomerListResponse
+from app.schemas.customer import CustomerDetail, CustomerListResponse
+from app.services.customer_detail import build_customer_detail
 from app.utils.error_handling import handle_errors
 
 router = APIRouter(prefix="/api/customers", tags=["customers"])
@@ -122,3 +123,13 @@ def get_customers(
     ]
 
     return {"customers": customers, "total": total}
+
+
+@router.get("/{customer_id}", response_model=CustomerDetail)
+@handle_errors("get_customer_detail")
+def get_customer_detail(customer_id: str, db: Session = Depends(get_db)):
+    """One customer with the reasons behind their segment, churn score, and action."""
+    detail = build_customer_detail(db, customer_id)
+    if detail is None:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    return detail

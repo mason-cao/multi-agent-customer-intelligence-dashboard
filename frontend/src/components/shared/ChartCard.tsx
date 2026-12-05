@@ -5,6 +5,8 @@ interface ChartCardProps {
   title: string;
   description?: string;
   icon?: LucideIcon;
+  /** Controls shown at the right end of the title bar, such as an export. */
+  actions?: React.ReactNode;
   children: React.ReactNode;
   variant?: 'default' | 'elevated' | 'hero';
   className?: string;
@@ -14,6 +16,7 @@ export default function ChartCard({
   title,
   description,
   icon: Icon,
+  actions,
   children,
   variant = 'default',
   className = '',
@@ -34,6 +37,7 @@ export default function ChartCard({
             </p>
           )}
         </div>
+        {actions && <div className="ml-auto shrink-0">{actions}</div>}
       </div>
       {children}
     </Card>

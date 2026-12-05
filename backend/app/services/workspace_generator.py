@@ -40,6 +40,8 @@ logger = structlog.get_logger(__name__)
 
 _GENERATION_LOCK = threading.RLock()
 _ACTIVE_GENERATIONS: set[str] = set()
+# Set to ask a running worker to stop at its next checkpoint.
+_CANCEL_REQUESTS: dict[str, threading.Event] = {}
 
 # Progress labels for data stages 1-7. The frontend shows these by stage index
 # (components/generation/stages.ts); keep the two lists in the same order.
@@ -61,6 +63,10 @@ class GenerationStartStatus(str, Enum):
 
 class PipelineAbort(RuntimeError):
     """A critical agent failed. The message comes from the pipeline policy."""
+
+
+class GenerationCancelled(Exception):
+    """Someone with access to the workspace asked its setup to stop."""
 
 
 @dataclass(frozen=True)
@@ -103,7 +109,11 @@ def fail_if_generation_timed_out(ws: Workspace) -> Workspace:
         reason = f"Timeout: generation exceeded {limit}s limit after {int(elapsed)}s"
 
     logger.warning("generation_timed_out", workspace_id=ws.id, reason=reason)
-    return update_workspace_status(ws.id, "failed", error_message=reason) or ws
+    failed = update_workspace_status(ws.id, "failed", error_message=reason) or ws
+    # The worker checks its own clock only at checkpoints; stop it now so it
+    # does not keep the generation slot and the CPU after being failed.
+    request_cancel(ws.id)
+    return failed
 
 
 def active_generation_count() -> int:
@@ -132,11 +142,23 @@ def reset_generation_registry():
     """
     with _GENERATION_LOCK:
         _ACTIVE_GENERATIONS.clear()
+        _CANCEL_REQUESTS.clear()
+
+
+def request_cancel(workspace_id: str) -> bool:
+    """Ask a running generation to stop; False if none is running."""
+    with _GENERATION_LOCK:
+        cancel = _CANCEL_REQUESTS.get(workspace_id)
+    if cancel is None:
+        return False
+    cancel.set()
+    return True
 
 
 def _release_generation_slot(workspace_id: str):
     with _GENERATION_LOCK:
         _ACTIVE_GENERATIONS.discard(workspace_id)
+        _CANCEL_REQUESTS.pop(workspace_id, None)
 
 
 def _run_generation_with_release(workspace_id: str):
@@ -173,6 +195,7 @@ def start_generation(workspace_id: str) -> GenerationStartResult:
                 "Generation capacity reached. Try again later.",
             )
         _ACTIVE_GENERATIONS.add(workspace_id)
+        _CANCEL_REQUESTS[workspace_id] = threading.Event()
 
     try:
         if ws.status in ("failed", "ready"):
@@ -225,8 +248,14 @@ def _run_generation(workspace_id: str):
 
         config = json.loads(ws.config_json) if ws.config_json else {}
         timeout_limit = generation_timeout_seconds(config.get("customer_count", 5000))
+        with _GENERATION_LOCK:
+            cancel = _CANCEL_REQUESTS.get(workspace_id) or threading.Event()
 
         def _check_timeout():
+            """Checkpoint between stages and data batches: stop if asked to
+            or out of time."""
+            if cancel.is_set():
+                raise GenerationCancelled("Setup was cancelled.")
             if time.monotonic() - gen_start > timeout_limit:
                 raise TimeoutError(
                     f"Generation exceeded {timeout_limit}s limit"
@@ -266,6 +295,7 @@ def _run_generation(workspace_id: str):
             seed=seed,
             on_stage=on_data_stage,
             include_outage=config.get("include_outage", True),
+            checkpoint=_check_timeout,
         )
 
         _write_workspace_context(ws_engine, config)
@@ -309,7 +339,10 @@ def _run_generation(workspace_id: str):
     except Exception as exc:
         # The worker thread has no caller to report to, so without this the
         # only trace of a failed generation was a one-line message in the DB.
-        logger.exception("generation_failed", workspace_id=workspace_id)
+        if isinstance(exc, GenerationCancelled):
+            logger.info("generation_cancelled", workspace_id=workspace_id)
+        else:
+            logger.exception("generation_failed", workspace_id=workspace_id)
         update_workspace_status(
             workspace_id, "failed",
             error_message=_stored_failure_message(exc),
@@ -322,7 +355,7 @@ def _stored_failure_message(exc: Exception) -> str:
     Only messages this module writes are kept verbatim. Other exception text
     can carry file paths or SQL, so it stays in the server log.
     """
-    if isinstance(exc, (TimeoutError, PipelineAbort)):
+    if isinstance(exc, (TimeoutError, PipelineAbort, GenerationCancelled)):
         return f"{type(exc).__name__}: {exc}"
     return f"{type(exc).__name__} (details in server logs)"
 

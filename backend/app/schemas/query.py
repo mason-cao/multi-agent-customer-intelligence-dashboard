@@ -32,6 +32,10 @@ class QueryResultItem(BaseModel):
     result_kind: Optional[str] = None
     # Guided next-question chips.
     suggested_followups: List[str] = Field(default_factory=list)
+    # The approved query template that answered, in words.
+    intent_description: Optional[str] = None
+    # "keywords" or "llm": how the template was chosen; None if none was.
+    routed_by: Optional[str] = None
 
     @field_validator("structured_result", mode="before")
     @classmethod

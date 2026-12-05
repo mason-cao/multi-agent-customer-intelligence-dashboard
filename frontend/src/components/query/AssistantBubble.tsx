@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { Sparkles, CheckCircle, AlertCircle, Clock, Database, ArrowRight } from 'lucide-react';
+import { Sparkles, CheckCircle, AlertCircle, Clock, Database, ArrowRight, Rows3 } from 'lucide-react';
 import Card from '../../components/shared/Card';
 import type { Message } from './messages';
 import StructuredResult from './StructuredResult';
@@ -73,8 +73,21 @@ export default function AssistantBubble({
               ) : (
                 <AlertCircle className="h-3 w-3 text-[var(--color-warning)]" />
               )}
-              {result.matched_intent.replace(/_/g, ' ')}
+              <span title={`Query template: ${result.matched_intent}`}>
+                {result.intent_description ?? result.matched_intent.replace(/_/g, ' ')}
+              </span>
+              {result.routed_by && (
+                <span className="text-[var(--color-text-tertiary)]">
+                  &middot; {result.routed_by === 'llm' ? 'chosen by the AI router' : 'matched by keywords'}
+                </span>
+              )}
             </span>
+            {result.row_count != null && (
+              <span className="flex items-center gap-1 font-mono">
+                <Rows3 className="h-3 w-3" />
+                {result.row_count} {result.row_count === 1 ? 'row' : 'rows'}
+              </span>
+            )}
             {result.execution_ms != null && (
               <span className="flex items-center gap-1 font-mono">
                 <Clock className="h-3 w-3" />

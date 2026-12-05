@@ -9,11 +9,13 @@ import type {
   ChurnDistribution,
   AtRiskCustomer,
   FeatureImportance,
+  ChurnModelCard,
   RecommendationSummary,
   RecommendationItem,
   SentimentSummary,
   AgentsSummary,
   CustomerListResponse,
+  CustomerDetail,
   QueryResult,
   QuerySuggestion,
 } from '../types';
@@ -65,6 +67,10 @@ export function useFeatureImportance() {
   return useWorkspaceQuery<FeatureImportance[]>('/churn/feature-importance', ['churn', 'feature-importance']);
 }
 
+export function useChurnModel() {
+  return useWorkspaceQuery<ChurnModelCard>('/churn/model', ['churn', 'model']);
+}
+
 export function useRecommendationSummary() {
   return useWorkspaceQuery<RecommendationSummary>('/recommendations/summary', ['recommendations', 'summary']);
 }
@@ -87,6 +93,12 @@ export function useCustomers(limit = 50, offset = 0, q = '') {
   if (search) params.set('q', search);
   return useWorkspaceQuery<CustomerListResponse>(
     `/customers?${params}`, ['customers', limit, offset, search], true,
+  );
+}
+
+export function useCustomerDetail(customerId: string | null) {
+  return useWorkspaceQuery<CustomerDetail>(
+    `/customers/${encodeURIComponent(customerId ?? '')}`, ['customer', customerId], false, !!customerId,
   );
 }
 

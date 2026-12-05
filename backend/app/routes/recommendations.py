@@ -6,6 +6,7 @@ from app.db.database import get_db
 from app.models.customer import Customer
 from app.models.recommendation import Recommendation
 from app.schemas.recommendation import RecommendationItem, RecommendationSummary
+from app.services.exports import csv_attachment, recommendations_csv
 from app.utils.error_handling import handle_errors
 
 router = APIRouter(prefix="/api/recommendations", tags=["recommendations"])
@@ -66,3 +67,10 @@ def get_top_recommendations(
         )
         for recommendation, name, company in rows
     ]
+
+
+@router.get("/export")
+@handle_errors("export_recommendations")
+def export_recommendations(db: Session = Depends(get_db)):
+    """CSV of every next-best action, most urgent first."""
+    return csv_attachment(recommendations_csv(db), "recommendations.csv")

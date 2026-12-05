@@ -1,7 +1,9 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Shield, CheckCircle2, Sparkles, AlertTriangle } from 'lucide-react';
+import { ArrowLeft, Shield, CheckCircle2, Sparkles, AlertTriangle, Loader2, XCircle } from 'lucide-react';
 import type { Workspace } from '../types/workspace';
+import { useCancelGeneration } from '../api/workspaces';
+import { getApiErrorDetail } from '../api/errors';
 import { STAGE_ORDER, generationProgress, getStageMeta } from '../components/generation/stages';
 import ProgressRing from '../components/generation/ProgressRing';
 import StageRow from '../components/generation/StageRow';
@@ -14,6 +16,7 @@ export default function GenerationView({
   onComplete?: () => void;
 }) {
   const navigate = useNavigate();
+  const cancelMutation = useCancelGeneration();
   const isComplete = workspace.status === 'ready';
   const [countdown, setCountdown] = useState(3);
   const [startTime] = useState(() =>
@@ -100,7 +103,7 @@ export default function GenerationView({
             <Shield className="h-8 w-8 text-[var(--color-danger)]" />
           </div>
           <h2 className="mt-5 text-xl font-bold text-white">
-            Generation Failed
+            {workspace.cancelled ? 'Setup Cancelled' : 'Generation Failed'}
           </h2>
           <p className="mt-2 text-sm text-[rgba(255,255,255,0.5)]">
             {workspace.user_message ||
@@ -240,6 +243,25 @@ export default function GenerationView({
             <p className="mt-3 font-mono text-xs text-[rgba(255,255,255,0.3)]">
               Elapsed: {formatTime(elapsed)}
             </p>
+            <button
+              type="button"
+              onClick={() => cancelMutation.mutate(workspace.id)}
+              disabled={cancelMutation.isPending || cancelMutation.isSuccess}
+              className="btn-secondary mt-4 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {cancelMutation.isPending || cancelMutation.isSuccess ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <XCircle className="h-4 w-4" />
+              )}
+              {cancelMutation.isSuccess ? 'Stopping setup...' : 'Cancel setup'}
+            </button>
+            {cancelMutation.isError && (
+              <p className="mt-2 flex items-center gap-1.5 text-xs text-[var(--color-danger)]">
+                <AlertTriangle className="h-3.5 w-3.5 flex-shrink-0" />
+                {getApiErrorDetail(cancelMutation.error) ?? "Couldn't cancel setup. Try again."}
+              </p>
+            )}
           </div>
         </div>
       </div>

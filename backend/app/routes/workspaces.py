@@ -294,6 +294,22 @@ def trigger_generation(
     return WorkspaceResponse.model_validate(get_workspace(workspace_id))
 
 
+@router.post("/{workspace_id}/cancel", response_model=WorkspaceResponse, status_code=202)
+@handle_errors("cancel_generation")
+def cancel_generation(workspace_id: str, request: Request):
+    """Stop a running setup at its next checkpoint.
+
+    The owner or a holder of the workspace token may cancel. The response is
+    the workspace as it stands; it reads 'failed' once the worker stops.
+    """
+    require_workspace_detail_access(workspace_id, request)
+    if not get_workspace(workspace_id):
+        raise HTTPException(status_code=404, detail=WORKSPACE_NOT_FOUND)
+    if not workspace_generator.request_cancel(workspace_id):
+        raise HTTPException(status_code=409, detail="This workspace isn't being set up.")
+    return WorkspaceResponse.model_validate(get_workspace(workspace_id))
+
+
 @router.post("/{workspace_id}/access-token", response_model=WorkspaceAccessTokenResponse)
 @handle_errors("rotate_workspace_token")
 def rotate_workspace_token(

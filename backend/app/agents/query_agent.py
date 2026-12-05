@@ -110,11 +110,13 @@ class QueryAgent(BaseAgent):
         started = time.monotonic()
         intent, _ = classify_intent(question)
         params = extract_params(question, intent) if intent != "unsupported" else {}
+        routed_by = None if intent == "unsupported" else "keywords"
         if intent == "unsupported" and llm_client is not None and not llm_client.is_mock:
             routed = llm_client.route_query(question, list(INTENT_HANDLERS))
             if routed and routed.get("intent") in INTENT_HANDLERS:
                 intent = routed["intent"]
                 params = _sanitize_params(routed.get("params"))
+                routed_by = "llm"
 
         meta = INTENT_META.get(intent, {})
         response = {
@@ -130,6 +132,10 @@ class QueryAgent(BaseAgent):
             "executed_at": datetime.now(timezone.utc).isoformat(),
             "result_kind": "text",
             "suggested_followups": list(meta.get("followups", UNSUPPORTED_FOLLOWUPS)),
+            # Which approved template answered, and whether keyword matching or
+            # the optional LLM router chose it. Neither is stored.
+            "intent_description": meta.get("description"),
+            "routed_by": routed_by,
         }
         if intent == "unsupported":
             supported = "\n".join(f"  - {description}" for description in SUPPORTED_DESCRIPTIONS)

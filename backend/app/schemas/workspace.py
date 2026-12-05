@@ -109,11 +109,19 @@ class WorkspaceResponse(BaseModel):
         if self.status != "failed" or not self.error_message:
             return None
         msg = self.error_message
+        if self.cancelled:
+            return "Setup was cancelled. You can start it again."
         if msg.startswith("Timeout"):
             return "This workspace took too long to set up. You can try again."
         if self.stage_index and self.stage_index < FIRST_AGENT_STAGE:
             return "Something went wrong while generating company data. You can try again."
         return "Something went wrong while setting up this workspace. You can try again."
+
+    @computed_field
+    @property
+    def cancelled(self) -> bool:
+        """Whether a failed setup was stopped on request rather than broken."""
+        return self.status == "failed" and (self.error_message or "").startswith("GenerationCancelled")
 
     @computed_field
     @property

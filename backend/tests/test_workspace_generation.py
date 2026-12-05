@@ -309,3 +309,112 @@ def test_critical_agent_failure_message_is_kept_for_the_owner(monkeypatch):
     assert "ChurnAgent failed and is required for the dashboard" in (
         get_workspace(workspace.id).error_message
     )
+
+
+def _slow_dataset(started: threading.Event):
+    """A data stage that keeps reaching checkpoints until something stops it."""
+    import time
+
+    def generate(target_engine, on_stage=None, checkpoint=None, **_kwargs):
+        on_stage(1, "customers")
+        started.set()
+        for _ in range(1000):
+            checkpoint()
+            time.sleep(0.01)
+
+    return generate
+
+
+def _wait_for_idle(timeout: float = 5.0) -> bool:
+    import time
+
+    from app.services.workspace_generator import active_generation_count
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if active_generation_count() == 0:
+            return True
+        time.sleep(0.02)
+    return False
+
+
+@pytest.mark.asyncio
+async def test_cancel_stops_a_running_generation_and_frees_its_slot(client, monkeypatch):
+    import app.services.data_generation.dataset as dataset
+    from app.services.workspace_manager import get_workspace
+
+    started = threading.Event()
+    monkeypatch.setattr(dataset, "generate_dataset", _slow_dataset(started))
+    create = await client.post("/api/workspaces", headers=ADMIN_HEADERS, json={
+        "name": "Cancel Me", "scenario": "velocity_saas",
+    })
+    ws = create.json()
+    assert (await client.post(f"/api/workspaces/{ws['id']}/generate", headers=ADMIN_HEADERS)).status_code == 202
+    assert started.wait(timeout=5)
+
+    cancel = await client.post(
+        f"/api/workspaces/{ws['id']}/cancel",
+        headers={"X-Workspace-ID": ws["id"], "X-Workspace-Token": ws["access_token"]},
+    )
+
+    assert cancel.status_code == 202
+    assert _wait_for_idle()
+    detail = await client.get(f"/api/workspaces/{ws['id']}", headers=ADMIN_HEADERS)
+    assert detail.json()["status"] == "failed"
+    assert detail.json()["cancelled"] is True
+    assert detail.json()["user_message"] == "Setup was cancelled. You can start it again."
+    assert get_workspace(ws["id"]).error_message.startswith("GenerationCancelled")
+
+
+@pytest.mark.asyncio
+async def test_a_poll_side_timeout_also_stops_the_worker(client, monkeypatch):
+    """The poll used to mark the workspace failed while its worker kept running."""
+    from datetime import datetime, timedelta, timezone
+
+    import app.services.data_generation.dataset as dataset
+    from app.models.workspace import Workspace
+    from app.db import workspace_db
+
+    started = threading.Event()
+    monkeypatch.setattr(dataset, "generate_dataset", _slow_dataset(started))
+    ws = (await client.post("/api/workspaces", headers=ADMIN_HEADERS, json={
+        "name": "Too Slow", "scenario": "velocity_saas",
+    })).json()
+    await client.post(f"/api/workspaces/{ws['id']}/generate", headers=ADMIN_HEADERS)
+    assert started.wait(timeout=5)
+    import time
+    from app.services.workspace_generator import active_generation_count
+
+    time.sleep(0.1)
+    assert active_generation_count() == 1, "the worker should still be running"
+    with workspace_db.MetadataSession() as db:
+        record = db.query(Workspace).filter(Workspace.id == ws["id"]).one()
+        record.generation_started_at = datetime.now(timezone.utc) - timedelta(days=1)
+        db.commit()
+
+    polled = await client.get(f"/api/workspaces/{ws['id']}", headers=ADMIN_HEADERS)
+
+    assert polled.json()["status"] == "failed"
+    assert _wait_for_idle()
+
+
+@pytest.mark.asyncio
+async def test_cancel_refuses_a_workspace_that_is_not_being_set_up(client):
+    ws = (await client.post("/api/workspaces", headers=ADMIN_HEADERS, json={
+        "name": "Idle", "scenario": "velocity_saas",
+    })).json()
+
+    response = await client.post(f"/api/workspaces/{ws['id']}/cancel", headers=ADMIN_HEADERS)
+
+    assert response.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_cancel_requires_access_to_the_workspace(client):
+    ws = (await client.post("/api/workspaces", headers=ADMIN_HEADERS, json={
+        "name": "Protected", "scenario": "velocity_saas",
+    })).json()
+
+    response = await client.post(f"/api/workspaces/{ws['id']}/cancel")
+
+    assert response.status_code == 401

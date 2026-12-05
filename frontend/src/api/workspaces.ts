@@ -4,7 +4,6 @@ import { clearDashboardQueries } from './workspaceQueries';
 import api from './client';
 import type {
   Workspace,
-  WorkspaceAccessTokenResponse,
   WorkspaceListResponse,
   OwnerAccessStatus,
   Scenario,
@@ -104,9 +103,14 @@ export function useGenerateWorkspace() {
   });
 }
 
-export function useRotateWorkspaceToken() {
-  return useMutation<WorkspaceAccessTokenResponse, Error, string>({
-    mutationFn: (workspaceId) => api.post(`/workspaces/${workspaceId}/access-token`),
+export function useCancelGeneration() {
+  const queryClient = useQueryClient();
+  return useMutation<Workspace, Error, string>({
+    mutationFn: (workspaceId) => api.post(`/workspaces/${workspaceId}/cancel`),
+    onSuccess: (_, workspaceId) => {
+      queryClient.invalidateQueries({ queryKey: ['workspaces', workspaceId] });
+      queryClient.invalidateQueries({ queryKey: ['workspaces'] });
+    },
   });
 }
 

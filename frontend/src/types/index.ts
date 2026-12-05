@@ -83,6 +83,21 @@ export interface FeatureImportance {
   importance: number;
 }
 
+/** The latest churn model, as recorded by its agent run. */
+export interface ChurnModelCard {
+  available: boolean;
+  scoring_version: string | null;
+  model_type: string | null;
+  prediction_horizon_days: number | null;
+  roc_auc: number | null;
+  avg_churn_probability: number | null;
+  training_snapshots: number | null;
+  training_churned: number | null;
+  customers_scored: number | null;
+  top_features: FeatureImportance[];
+  trained_at: string | null;
+}
+
 // Recommendations
 export interface RecommendationSummary {
   total_recommendations: number;
@@ -193,10 +208,72 @@ export interface QueryResult {
   executed_at: string;
   result_kind?: QueryResultKind | null;
   suggested_followups?: string[];
+  /** The approved query template that answered, in words. */
+  intent_description?: string | null;
+  /** How the template was chosen; null when none was. */
+  routed_by?: 'keywords' | 'llm' | null;
 }
 
 export interface QuerySuggestion {
   intent: string;
   label: string;
   example: string;
+}
+
+export interface CustomerProfile {
+  customer_id: string;
+  name: string;
+  email: string;
+  company: string;
+  industry: string;
+  company_size: string;
+  plan_tier: string;
+  signup_date: string;
+  region: string;
+  is_churned: boolean;
+  churned_date: string | null;
+}
+
+export interface CustomerFeatureDetail {
+  engagement_score: number | null;
+  total_revenue: number | null;
+  order_count: number | null;
+  days_since_last_order: number | null;
+  login_frequency_30d: number | null;
+  support_ticket_count_30d: number | null;
+  tenure_days: number | null;
+  avg_sentiment: number | null;
+  nps_score: number | null;
+}
+
+export interface RiskFactor {
+  feature: string;
+  descriptor: string;
+  direction: string;
+  value: number | null;
+  importance: number | null;
+}
+
+/** One customer and the reasoning behind their segment, score, and action. */
+export interface CustomerDetail {
+  customer: CustomerProfile;
+  features: CustomerFeatureDetail | null;
+  segment: { name: string; description: string | null; reason: string | null } | null;
+  /** Absent for customers who already churned. */
+  churn: {
+    probability: number;
+    risk_tier: string;
+    explanation: string | null;
+    factors: RiskFactor[];
+  } | null;
+  recommendation: {
+    action_label: string;
+    action_category: string;
+    primary_driver: string;
+    reasoning: string;
+    urgency_score: number;
+    recommended_channel: string;
+    recommended_owner: string;
+    target_timeframe: string;
+  } | null;
 }

@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getApiErrorStatus } from '../api/errors';
 import { useActiveWorkspace } from '../contexts/workspaceContextValue';
-import { useWorkspaces, useScenarios, useOwnerAccessStatus, useCreateOwnerAccess, useCreateWorkspace, useStartSyntheticWorkspace, useGenerateWorkspace, useRotateWorkspaceToken, useDeleteWorkspace } from '../api/workspaces';
+import { useWorkspaces, useScenarios, useOwnerAccessStatus, useCreateOwnerAccess, useCreateWorkspace, useStartSyntheticWorkspace, useGenerateWorkspace, useDeleteWorkspace } from '../api/workspaces';
 import type { Workspace, CreateWorkspaceInput } from '../types/workspace';
 import { shouldShowWorkspaceHubLogout } from '../utils/session';
 import { ADMIN_TOKEN_STORAGE_KEY } from '../constants/workspace';
@@ -42,7 +42,6 @@ export function useWorkspaceHub() {
   const createOwnerAccessMutation = useCreateOwnerAccess();
   const syntheticMutation = useStartSyntheticWorkspace();
   const generateMutation = useGenerateWorkspace();
-  const rotateTokenMutation = useRotateWorkspaceToken();
   const deleteMutation = useDeleteWorkspace();
   const isDeleting = deleteMutation.isPending;
 
@@ -51,8 +50,7 @@ export function useWorkspaceHub() {
     createMutation.isPending ||
     createOwnerAccessMutation.isPending ||
     syntheticMutation.isPending ||
-    generateMutation.isPending ||
-    rotateTokenMutation.isPending;
+    generateMutation.isPending;
   const adminAccessMessage = workspacesIsError
     ? getAdminAccessMessage(workspacesError)
     : null;
@@ -69,9 +67,7 @@ export function useWorkspaceHub() {
   // they need a visible home there — silent failure looks like a dead button.
   const listErrorMessage = generateMutation.isError
     ? getListActionErrorMessage(generateMutation.error)
-    : rotateTokenMutation.isError
-      ? getListActionErrorMessage(rotateTokenMutation.error)
-      : null;
+    : null;
   const deleteErrorMessage = deleteMutation.isError
     ? getListActionErrorMessage(deleteMutation.error)
     : null;
@@ -163,26 +159,16 @@ export function useWorkspaceHub() {
     }
   }
 
-  async function ensureWorkspaceAccess(ws: Workspace): Promise<Workspace> {
-    if (ws.access_token) return ws;
-    const token = await rotateTokenMutation.mutateAsync(ws.id);
-    return { ...ws, access_token: token.access_token };
-  }
-
-  async function handleEnter(ws: Workspace) {
-    try {
-      const authorizedWorkspace = await ensureWorkspaceAccess(ws);
-      setActiveWorkspace(authorizedWorkspace);
-      navigate('/');
-    } catch {
-      // Error handled by mutation state
-    }
+  // The owner opens any workspace with their passcode, so entering one never
+  // rotates its token and signs out other browsers that hold it.
+  function handleEnter(ws: Workspace) {
+    setActiveWorkspace(ws);
+    navigate('/');
   }
 
   async function handleGenerate(ws: Workspace) {
     try {
-      const authorizedWorkspace = await ensureWorkspaceAccess(ws);
-      setActiveWorkspace(authorizedWorkspace);
+      setActiveWorkspace(ws);
       await generateMutation.mutateAsync(ws.id);
       setPendingId(ws.id);
     } catch {

@@ -272,3 +272,32 @@ def test_llm_route_query_mock_returns_none():
     client = LLMClient(mock=True)
     # Mock mode performs no routing — deterministic engine stays authoritative.
     assert client.route_query("anything at all", ["top_risk_customers"]) is None
+
+
+class _RoutingClient:
+    """Stands in for a configured provider that maps a question to one intent."""
+
+    is_mock = False
+
+    def __init__(self, intent: str):
+        self.intent = intent
+
+    def route_query(self, question, allowed_intents):
+        return {"intent": self.intent, "params": {}} if self.intent in allowed_intents else None
+
+
+def test_answers_say_which_template_answered_and_how_it_was_chosen():
+    from app.agents.query_agent import QueryAgent
+
+    engine = _top_risk_engine()
+    by_keywords = QueryAgent().answer_question("Show the top 10 highest-risk customers", engine)
+    by_llm = QueryAgent().answer_question(
+        "anything wobbling lately", engine, llm_client=_RoutingClient("top_risk_customers"),
+    )
+    unsupported = QueryAgent().answer_question("What is the meaning of life?", engine)
+
+    assert by_keywords["routed_by"] == "keywords"
+    assert by_keywords["intent_description"] == "Highest-risk customers with recommended actions"
+    assert by_llm["matched_intent"] == "top_risk_customers"
+    assert by_llm["routed_by"] == "llm"
+    assert unsupported["routed_by"] is None

@@ -187,3 +187,29 @@ def test_agent_history_shows_latest_failure_instead_of_older_success(pipeline_en
     assert summary["runs"][0]["id"] == "new"
     assert summary["runs"][0]["status"] == "failed"
     assert summary["audit"]["total_checks"] == 0
+
+
+def test_agent_summaries_are_kept_in_the_run_history(pipeline_engine):
+    """Model metrics such as ROC-AUC lived only in the agent's return value."""
+    import json
+
+    import numpy as np
+
+    class SummaryAgent(BaseAgent):
+        name = "summary_agent"
+
+        def run(self, db):
+            return {
+                "status": "completed", "rows_affected": 0,
+                "demo_summary": {"count": np.int64(3), "share": np.float64(0.5)},
+            }
+
+        def validate_output(self, output):
+            return True, []
+
+    with sessionmaker(bind=pipeline_engine)() as db:
+        SummaryAgent().execute(db)
+    with pipeline_engine.connect() as connection:
+        stored = connection.execute(text("SELECT output_data FROM agent_runs")).scalar_one()
+
+    assert json.loads(stored) == {"demo_summary": {"count": 3, "share": 0.5}}

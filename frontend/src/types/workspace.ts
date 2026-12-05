@@ -14,6 +14,8 @@ export interface Workspace {
   generation_started_at: string | null;
   error_message: string | null;
   user_message: string | null;
+  /** A failed setup that was stopped on request rather than broken. */
+  cancelled: boolean;
   pipeline_warnings: string | null;
   health: 'ok' | 'degraded';
   access_token?: string;

@@ -29,6 +29,9 @@ data/nexus.db
 data/chroma/
 data/workspaces.db
 data/workspaces/
+# SQLite write-ahead log files
+data/*.db-wal
+data/*.db-shm
 
 # IDE
 .vscode/

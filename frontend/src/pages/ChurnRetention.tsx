@@ -9,6 +9,8 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import PageHeader from '../components/shared/PageHeader';
+import ModelCard from '../components/churn/ModelCard';
+import ExportButton from '../components/shared/ExportButton';
 import Card from '../components/shared/Card';
 import ChartCard from '../components/shared/ChartCard';
 import EmptyState from '../components/shared/EmptyState';
@@ -112,7 +114,12 @@ export default function ChurnRetention() {
 
           <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-3">
             {/* Top at-risk customers */}
-            <ChartCard title="Highest-Risk Customers" icon={AlertTriangle} className="animate-fade-in-up stagger-5 xl:col-span-2">
+            <ChartCard
+              title="Highest-Risk Customers"
+              icon={AlertTriangle}
+              className="animate-fade-in-up stagger-5 xl:col-span-2"
+              actions={<ExportButton path="/churn/at-risk/export" filename="at-risk-customers.csv" label="Export all" />}
+            >
               <div className="overflow-x-auto">
                 <table className="metric-table min-w-[720px] text-left text-sm">
                   <thead>
@@ -213,6 +220,8 @@ export default function ChurnRetention() {
               )}
             </ChartCard>
           </div>
+
+          <ModelCard className="mt-6 animate-fade-in-up stagger-6" />
         </>
       )}
     </div>

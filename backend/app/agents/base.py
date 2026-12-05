@@ -11,6 +11,13 @@ import structlog
 from app.models.agent_run import AgentRun
 
 
+def _jsonable(value: Any) -> Any:
+    """json.dumps fallback for numpy scalars, which summaries often hold."""
+    if hasattr(value, "item"):
+        return value.item()
+    return str(value)
+
+
 class BaseAgent(ABC):
     """Abstract base class for all agents in the pipeline."""
 
@@ -44,6 +51,7 @@ class BaseAgent(ABC):
         started_at: datetime,
         duration_ms: int,
         output_summary: Dict[str, Any] | None = None,
+        output_data: Dict[str, Any] | None = None,
         tokens_used: int = 0,
         model_used: str | None = None,
         error_message: str | None = None,
@@ -64,7 +72,7 @@ class BaseAgent(ABC):
             completed_at=datetime.now(timezone.utc).isoformat(),
             duration_ms=duration_ms,
             input_summary=None,
-            output_data=None,
+            output_data=json.dumps(output_data, default=_jsonable) if output_data else None,
             output_summary=json.dumps(output_summary) if output_summary else None,
             error_message=error_message,
             tokens_used=tokens_used,
@@ -131,6 +139,11 @@ class BaseAgent(ABC):
                 output_summary={
                     "rows_affected": output.get("rows_affected", 0),
                     "validation_passed": is_valid,
+                },
+                # Each agent's *_summary (model metrics, distributions) stays
+                # in the run history instead of only the return value.
+                output_data={
+                    key: value for key, value in output.items() if key.endswith("_summary")
                 },
                 tokens_used=output.get("tokens_used", 0),
                 model_used=output.get("model_used"),
