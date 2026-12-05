@@ -19,6 +19,7 @@ import type {
 } from '../types';
 
 const HEALTH_POLL_MS = 30_000;
+const HEALTH_RETRY_DELAY_MS = 2_000;
 
 /** Polls backend reachability; drives the status indicators in the shell. */
 export function useHealthCheck() {
@@ -27,7 +28,12 @@ export function useHealthCheck() {
     queryFn: ({ signal }) => api.get<{ status: string }>('/health', { signal }),
     refetchInterval: HEALTH_POLL_MS,
     staleTime: HEALTH_POLL_MS,
-    retry: false,
+    // The default 'online' mode pauses the poll when the browser is offline,
+    // which would leave the last success on screen; let the fetch fail instead.
+    networkMode: 'always',
+    // One quick retry so a single dropped request doesn't flag the API as down.
+    retry: 1,
+    retryDelay: HEALTH_RETRY_DELAY_MS,
   });
 }
 
