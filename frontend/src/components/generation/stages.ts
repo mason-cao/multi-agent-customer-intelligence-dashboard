@@ -134,3 +134,14 @@ export function getStageMeta(stageName: string): StageMeta {
     }
   );
 }
+
+/**
+ * Progress through generation. The backend's `total_stages` is the index of
+ * the last stage, not a count: stages run 0..total_stages, and the stage at
+ * `stage_index` is still running, so only `stage_index` stages are done.
+ */
+export function generationProgress(stageIndex: number, totalStages: number) {
+  const count = Math.max(totalStages, 0) + 1;
+  const completed = Math.min(Math.max(stageIndex, 0), count - 1);
+  return { completed, count, percent: Math.round((completed / count) * 100) };
+}

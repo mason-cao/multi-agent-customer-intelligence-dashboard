@@ -1,6 +1,7 @@
 import { ArrowRight, Loader2, AlertTriangle, CheckCircle2, RefreshCw, Play, Trash2 } from 'lucide-react';
 import type { Workspace } from '../../types/workspace';
 import { getMeta } from './scenarioMeta';
+import { generationProgress } from '../generation/stages';
 
 export default function WorkspaceCard({
   workspace: ws,
@@ -133,10 +134,11 @@ function GeneratingStatus({
   ws: Workspace;
   isPending: boolean;
 }) {
-  const progress =
+  const stages =
     ws.stage_index != null && ws.total_stages
-      ? Math.min(100, Math.max(0, Math.round((ws.stage_index / Math.max(ws.total_stages, 1)) * 100)))
-      : 0;
+      ? generationProgress(ws.stage_index, ws.total_stages)
+      : null;
+  const progress = stages?.percent ?? 0;
 
   return (
     <>
@@ -146,11 +148,11 @@ function GeneratingStatus({
           {ws.current_stage || 'Initializing...'}
         </p>
       </div>
-      {ws.stage_index != null && ws.total_stages && (
+      {stages && (
         <div className="mt-2">
           <div className="mb-1 flex items-center justify-between">
             <p className="text-[11px] text-[rgba(255,255,255,0.5)]">
-              Stage {ws.stage_index} of {ws.total_stages}
+              Stage {stages.completed + 1} of {stages.count}
             </p>
             <p className="font-mono text-[11px] text-[rgba(255,255,255,0.5)]">{progress}%</p>
           </div>

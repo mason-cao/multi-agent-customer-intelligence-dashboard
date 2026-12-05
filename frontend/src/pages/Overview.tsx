@@ -10,7 +10,7 @@ import PageHeader from '../components/shared/PageHeader';
 import Card from '../components/shared/Card';
 import StatCard from '../components/shared/StatCard';
 import EmptyState from '../components/shared/EmptyState';
-import ErrorCard from '../components/shared/ErrorCard';
+import ErrorCard, { ErrorMessage } from '../components/shared/ErrorCard';
 import Skeleton from '../components/shared/Skeleton';
 import {
   useOverviewKpis,
@@ -80,10 +80,13 @@ function RunStatusIcon({ status }: { status: AgentRun['status'] }) {
 
 export default function Overview() {
   const { data: kpis, isLoading, isError } = useOverviewKpis();
-  const { data: narrative, isLoading: narrativeLoading } =
-    useOverviewNarrative();
+  const {
+    data: narrative,
+    isLoading: narrativeLoading,
+    isError: narrativeError,
+  } = useOverviewNarrative();
   const { data: trends } = useOverviewTrends();
-  const { data: agentData } = useAgentsSummary();
+  const { data: agentData, isError: agentsError } = useAgentsSummary();
 
   const kpiList: KpiData[] = kpis
     ? [
@@ -193,8 +196,8 @@ export default function Overview() {
 
           {narrativeLoading ? (
             <div className="space-y-2">
-              <div className="h-4 w-3/4 rounded-md shimmer" />
-              <div className="h-4 w-1/2 rounded-md shimmer" />
+              <Skeleton className="h-4 w-3/4" />
+              <Skeleton className="h-4 w-1/2" />
             </div>
           ) : narrative ? (
             <div className="space-y-5">
@@ -275,6 +278,8 @@ export default function Overview() {
                 </div>
               )}
             </div>
+          ) : narrativeError ? (
+            <ErrorMessage message="Failed to load the executive narrative." />
           ) : (
             <p className="text-sm leading-relaxed text-[rgba(255,255,255,0.55)]">
               The executive narrative will appear here once the
@@ -313,6 +318,8 @@ export default function Overview() {
                 </div>
               ))}
             </div>
+          ) : agentsError ? (
+            <ErrorMessage message="Failed to load pipeline status." />
           ) : (
             <p className="text-xs text-[rgba(255,255,255,0.4)]">
               Pipeline status will appear after generation completes.

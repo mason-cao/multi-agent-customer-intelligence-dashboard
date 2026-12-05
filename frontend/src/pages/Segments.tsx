@@ -47,7 +47,7 @@ function ChartSkeleton({ height = 280 }: { height?: number }) {
   return (
     <Card>
       <Skeleton className="h-4 w-40" />
-      <div className="mt-4 w-full rounded-md shimmer" style={{ height }} />
+      <Skeleton className="mt-4 w-full" style={{ height }} />
     </Card>
   );
 }

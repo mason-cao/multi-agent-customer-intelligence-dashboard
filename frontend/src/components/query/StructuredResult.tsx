@@ -12,8 +12,18 @@ const DIST_FIELD: Record<string, { label: string; value: string }> = {
 };
 
 function formatNumber(key: string, value: number): string {
+  // A display label ("Sentiment Recovery") keys a count, not a metric, so the
+  // key-name heuristics below don't apply to it.
+  if (/\s/.test(key.trim())) {
+    return Number.isInteger(value) ? value.toLocaleString() : value.toFixed(2);
+  }
   const k = key.toLowerCase();
-  if (/(probability|prob|churn|sentiment|engagement|rate|pct|percent)/.test(k) && Math.abs(value) <= 1) {
+  // "churn"/"sentiment"/"engagement" keys also name whole-number counts
+  // (critical_churn), so only a fractional value is read as a ratio there.
+  const isRatio =
+    /(probability|prob|rate|pct|percent)/.test(k) ||
+    (/(churn|sentiment|engagement)/.test(k) && !Number.isInteger(value));
+  if (isRatio && Math.abs(value) <= 1) {
     return `${(value * 100).toFixed(1)}%`;
   }
   if (/(revenue|mrr|spend|value|amount)/.test(k)) {

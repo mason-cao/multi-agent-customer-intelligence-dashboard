@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Shield, CheckCircle2, Sparkles, AlertTriangle } from 'lucide-react';
 import type { Workspace } from '../types/workspace';
-import { STAGE_ORDER, getStageMeta } from '../components/generation/stages';
+import { STAGE_ORDER, generationProgress, getStageMeta } from '../components/generation/stages';
 import ProgressRing from '../components/generation/ProgressRing';
 import StageRow from '../components/generation/StageRow';
 
@@ -51,10 +51,8 @@ export default function GenerationView({
   // reworded label on the server left every row stuck on "pending".
   const lastStage = STAGE_ORDER.length - 1;
   const stageIndex = Math.min(Math.max(workspace.stage_index ?? 0, 0), lastStage);
-  const totalStages = workspace.total_stages ?? lastStage;
-  const progress = isComplete
-    ? 100
-    : Math.min(100, Math.max(0, Math.round((stageIndex / Math.max(totalStages, 1)) * 100)));
+  const stages = generationProgress(stageIndex, workspace.total_stages ?? lastStage);
+  const progress = isComplete ? 100 : stages.percent;
   const currentMeta = getStageMeta(STAGE_ORDER[stageIndex]);
 
   const dataStages = STAGE_ORDER.filter(
@@ -224,7 +222,7 @@ export default function GenerationView({
                 {progress}%
               </span>
               <span className="mt-0.5 text-xs text-[rgba(255,255,255,0.4)]">
-                {stageIndex} of {totalStages}
+                {stages.completed} of {stages.count}
               </span>
             </div>
           </div>

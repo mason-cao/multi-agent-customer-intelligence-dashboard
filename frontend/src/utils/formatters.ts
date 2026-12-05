@@ -15,10 +15,15 @@ export function formatPercent(value: number): string {
   return `${(value * 100).toFixed(1)}%`;
 }
 
-/** Title-case a snake_case or kebab-case identifier: "this_week" → "This Week". */
+/**
+ * Title-case a snake_case identifier: "this_week" → "This Week". Text that is
+ * already a display label ("Re-engagement Campaign") is returned unchanged.
+ */
 export function humanize(value: string): string {
-  return value
-    .replace(/[_-]+/g, ' ')
+  const text = value.trim();
+  if (/\s/.test(text)) return text;
+  return text
+    .replace(/_+/g, ' ')
     .trim()
-    .replace(/\b\w/g, (char) => char.toUpperCase());
+    .replace(/(^|\s)\S/g, (char) => char.toUpperCase());
 }
