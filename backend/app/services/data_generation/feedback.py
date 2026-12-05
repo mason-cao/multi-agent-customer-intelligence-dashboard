@@ -46,11 +46,11 @@ def _during_outage(moment: datetime, include_outage: bool) -> bool:
 def generate_tickets(
     customers: pd.DataFrame, rng: np.random.Generator, include_outage: bool = True
 ) -> pd.DataFrame:
-    """Support tickets; churned customers file more, and outage-window tickets
-    skew technical and urgent."""
+    """Support tickets; customers on their way out file more, and outage-window
+    tickets skew technical and urgent."""
     rows = []
     for life in iter_lifetimes(customers):
-        num_tickets = int(rng.poisson(3.5 if life.is_churned else 2.0))
+        num_tickets = int(rng.poisson(3.5 if life.churn_prone else 2.0))
 
         for _ in range(num_tickets):
             created = life.signup + timedelta(days=int(rng.uniform(0, life.active_days)))
@@ -58,7 +58,7 @@ def generate_tickets(
 
             if outage:
                 category_weights = OUTAGE_CATEGORY_WEIGHTS
-            elif life.is_churned and (life.end - created).days < 30:
+            elif life.churn_prone and (life.planned_end - created).days < 30:
                 category_weights = NEAR_CHURN_CATEGORY_WEIGHTS
             else:
                 category_weights = BASELINE_CATEGORY_WEIGHTS
@@ -94,17 +94,17 @@ def generate_feedback(
     customers: pd.DataFrame, rng: np.random.Generator, include_outage: bool = True
 ) -> pd.DataFrame:
     """Rated feedback; mood sours during the outage and in the two months
-    before a customer churns."""
+    before a customer churns, even when that falls after the window."""
     rows = []
     for life in iter_lifetimes(customers):
-        num_feedback = int(rng.poisson(1.8 if life.is_churned else 1.5))
+        num_feedback = int(rng.poisson(1.8 if life.churn_prone else 1.5))
 
         for _ in range(num_feedback):
             submitted = life.signup + timedelta(days=int(rng.uniform(0, life.active_days)))
 
             if _during_outage(submitted, include_outage):
                 sentiment_weights = OUTAGE_SENTIMENT_WEIGHTS
-            elif life.is_churned and (life.end - submitted).days < 60:
+            elif life.churn_prone and (life.planned_end - submitted).days < 60:
                 sentiment_weights = NEAR_CHURN_SENTIMENT_WEIGHTS
             else:
                 sentiment_weights = BASELINE_SENTIMENT_WEIGHTS

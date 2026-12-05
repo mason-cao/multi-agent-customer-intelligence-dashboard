@@ -38,6 +38,11 @@ PAYMENT_METHOD_WEIGHTS = [0.60, 0.25, 0.15]
 # more often, but not always: when every churned customer had it off, the
 # churn model read the label from this column instead of learning behavior.
 AUTO_RENEW_WEIGHTS = {True: [0.6, 0.4], False: [0.1, 0.9]}
+# Days from signup to churn: at least two months, with a long tail so churn
+# continues after the first year. When churn stopped at 300 days, every
+# established customer carried zero risk and risk tiers ranked ties.
+MIN_DAYS_TO_CHURN = 60
+CHURN_DELAY_SCALE_DAYS = 240
 
 
 def generate_customers(
@@ -49,8 +54,10 @@ def generate_customers(
 ) -> pd.DataFrame:
     """Generate customers with demographic attributes.
 
-    `churn_rate` is an upper bound: a selected customer whose churn date would
-    fall after the data window stays active.
+    `churn_rate` is the share of customers who churn inside the data window.
+    Churn can come at any tenure past two months. Customers whose churn would
+    fall after the window stay active with a `planned_churn_date`, which drives
+    their fading activity; it is generator state and is not stored.
     """
     # Industry distribution — weight toward primary if specified
     if primary_industry and primary_industry in INDUSTRIES:
@@ -88,18 +95,28 @@ def generate_customers(
 
     df = pd.DataFrame(rows)
 
-    churn_indices = rng.choice(
-        len(df), size=int(customer_count * churn_rate), replace=False
-    )
-    for idx in churn_indices:
-        signup = datetime.strptime(df.at[idx, "signup_date"], DATE_FORMAT)
-        # Churn happens 60-300 days after signup
-        days_to_churn = int(rng.uniform(60, 300))
-        churn_date = signup + timedelta(days=days_to_churn)
-        if churn_date <= END_DATE:
-            df.at[idx, "is_churned"] = 1
-            df.at[idx, "churned_date"] = churn_date.strftime(DATE_FORMAT)
+    # When each customer would churn if they were one who leaves.
+    days_to_churn = MIN_DAYS_TO_CHURN + rng.exponential(CHURN_DELAY_SCALE_DAYS, len(df))
+    planned = pd.to_datetime(df["signup_date"]) + pd.to_timedelta(days_to_churn.astype(int), unit="D")
+    in_window = (planned <= END_DATE).to_numpy()
 
+    target = int(customer_count * churn_rate)
+    within = np.flatnonzero(in_window)
+    churners = rng.choice(within, size=min(target, len(within)), replace=False)
+    # Leavers whose date lands after the window are still active when it ends.
+    # The delay distribution sets how many there are per churner observed.
+    after = np.flatnonzero(~in_window)
+    upcoming = rng.choice(
+        after, size=min(len(after), round(target * len(after) / max(1, len(within)))),
+        replace=False,
+    )
+
+    planned_dates = planned.dt.strftime(DATE_FORMAT)
+    df["planned_churn_date"] = None
+    df.loc[churners, "is_churned"] = 1
+    df.loc[churners, "churned_date"] = planned_dates.loc[churners]
+    df.loc[churners, "planned_churn_date"] = planned_dates.loc[churners]
+    df.loc[upcoming, "planned_churn_date"] = planned_dates.loc[upcoming]
     return df
 
 
@@ -114,8 +131,9 @@ def generate_subscriptions(
         signup = datetime.strptime(c["signup_date"], DATE_FORMAT)
         renewal = min(signup + timedelta(days=365), END_DATE)
 
-        is_churned = bool(c["is_churned"])
-        payment_failures = int(rng.poisson(0.5 if is_churned else 0.1))
+        # Customers on their way out, including those due after the window.
+        leaving = bool(c["is_churned"]) or isinstance(c.get("planned_churn_date"), str)
+        payment_failures = int(rng.poisson(0.5 if leaving else 0.1))
 
         rows.append({
             "subscription_id": uid(rng),
@@ -126,6 +144,6 @@ def generate_subscriptions(
             "renewal_date": renewal.strftime(DATE_FORMAT),
             "payment_method": rng.choice(PAYMENT_METHODS, p=PAYMENT_METHOD_WEIGHTS),
             "payment_failures_90d": payment_failures,
-            "auto_renew": int(rng.choice([0, 1], p=AUTO_RENEW_WEIGHTS[is_churned])),
+            "auto_renew": int(rng.choice([0, 1], p=AUTO_RENEW_WEIGHTS[leaving])),
         })
     return pd.DataFrame(rows)

@@ -136,11 +136,17 @@ def _evaluate_rules(
     Returns (action_code, primary_driver, secondary_driver).
     The first matching rule wins.
     """
-    churn_pct = f"{r['churn_probability']:.0%}"
+    churn_pct = f"{r['churn_probability']:.1%}"
     revenue_str = f"${r['total_revenue']:,.0f}"
     sentiment_str = f"{r['avg_sentiment']:.2f}"
+    # Risk tiers are relative, so a satisfied Champion can rank Critical at a
+    # small absolute risk. Retention pressure on them is what the audit's
+    # consistency check forbids; they go on to payment, upsell, or loyalty.
+    escalates = not (
+        r["segment_code"] == "champions" and r["sentiment_category"] == "positive"
+    )
 
-    if r["risk_tier"] == "Critical" and r["value_tier"] == "high":
+    if escalates and r["risk_tier"] == "Critical" and r["value_tier"] == "high":
         return (
             "escalate_to_cs",
             f"Critical churn risk ({churn_pct}) on high-value account ({revenue_str} total revenue)",
@@ -155,7 +161,7 @@ def _evaluate_rules(
             f"${r['mrr']:,.0f}/mo MRR at risk, auto-renew {'on' if r['auto_renew'] else 'off'}",
         )
 
-    if r["risk_tier"] == "Critical":
+    if escalates and r["risk_tier"] == "Critical":
         return (
             "retention_outreach",
             f"Critical churn risk ({churn_pct}) with {r['value_tier']} value",
@@ -200,10 +206,13 @@ def _evaluate_rules(
             f"Engagement at {r['engagement_score']:.2f}, {r['risk_tier']} churn risk",
         )
 
+    # Lapsed buyers can keep busy sessions; growth offers wait until they are
+    # re-engaged, which the dormant/at-risk rule below handles.
     if (
         r["engagement_level"] == "high"
         and r["plan_tier"] != top_plan
         and r["value_tier"] in ("high", "medium")
+        and r["segment_code"] not in ("at_risk", "dormant")
     ):
         return (
             "upsell_premium",

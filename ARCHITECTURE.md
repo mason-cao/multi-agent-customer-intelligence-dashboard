@@ -278,6 +278,8 @@ POST /api/workspaces/{id}/generate
 
 Data generation is seeded for reproducibility. The same seed + configuration always produces identical data. Cross-table correlations ensure realistic patterns — for example, high-engagement customers generate more orders, better NPS scores, and lower churn probability.
 
+Churn can happen at any tenure past two months, with a long tail past the first year. Exactly `churn_rate` of customers churn inside the data window. Customers whose churn date falls after the window stay active but are already on their way out: their activity fades and their support and feedback sour toward that date, which is what the churn model learns to catch. That date is generator state and is never stored.
+
 ### Configuration Controls
 
 Each workspace supports these generation parameters:
@@ -285,7 +287,7 @@ Each workspace supports these generation parameters:
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `customer_count` | 5,000 | Number of customer profiles to generate |
-| `churn_rate` | 0.15 | Target proportion of churned customers |
+| `churn_rate` | 0.15 | Proportion of customers who churn inside the data window |
 | `industry` | varies | Industry vertical (affects company naming and patterns) |
 | `seed` | 42 | Random seed for reproducibility |
 | `include_outage` | true | Whether to simulate a service outage event |

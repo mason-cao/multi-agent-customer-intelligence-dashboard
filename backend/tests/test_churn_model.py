@@ -17,21 +17,49 @@ from sqlalchemy.orm import sessionmaker
 from app.db.database import Base
 
 
-@pytest.fixture(scope="module")
-def pipeline(tmp_path_factory):
-    """One generated workspace with every agent run, shared by this module."""
+def _run_pipeline(directory, **generation):
+    """Generate a workspace into `directory` and run every agent on it."""
     from app.services.data_generation.dataset import generate_dataset
     from app.services.pipeline import execute_pipeline
 
-    engine = create_engine(f"sqlite:///{tmp_path_factory.mktemp('churn') / 'ws.db'}")
+    engine = create_engine(f"sqlite:///{directory / 'ws.db'}")
     Base.metadata.create_all(engine)
-    generate_dataset(engine, customer_count=400, churn_rate=0.2, seed=7)
+    generate_dataset(engine, **generation)
     outcomes = {
         outcome.spec.label: outcome.output
         for outcome in execute_pipeline(sessionmaker(bind=engine))
     }
+    return engine, outcomes
+
+
+@pytest.fixture(scope="module")
+def pipeline(tmp_path_factory):
+    """One generated workspace with every agent run, shared by this module."""
+    engine, outcomes = _run_pipeline(
+        tmp_path_factory.mktemp("churn"), customer_count=400, churn_rate=0.2, seed=7,
+    )
     yield engine, outcomes
     engine.dispose()
+
+
+@pytest.fixture(scope="module")
+def thousand_customer_pipeline(tmp_path_factory):
+    """1,000 customers at 14% churn with the default seed."""
+    engine, outcomes = _run_pipeline(
+        tmp_path_factory.mktemp("thousand"), customer_count=1000, churn_rate=0.14, seed=42,
+    )
+    yield engine, outcomes
+    engine.dispose()
+
+
+def _generated_customers(count: int, churn_rate: float, seed: int = 0) -> pd.DataFrame:
+    from faker import Faker
+
+    from app.services.data_generation.customers import generate_customers
+
+    fake = Faker()
+    fake.seed_instance(seed)
+    return generate_customers(np.random.default_rng(seed), fake, count, churn_rate)
 
 
 @pytest.fixture
@@ -81,6 +109,109 @@ def test_churned_customers_do_not_all_have_auto_renew_disabled():
     renewal_rate = subscriptions.groupby("is_churned")["auto_renew"].mean()
 
     assert 0 < renewal_rate[1] < renewal_rate[0]
+
+
+def test_churn_continues_after_a_customers_first_year():
+    """Churn that stopped at 300 days of tenure left every established
+    customer with zero risk, so risk tiers were assigned among ties."""
+    customers = _generated_customers(2000, 0.3)
+    churned = customers[customers["is_churned"] == 1]
+    tenure_at_churn = (
+        pd.to_datetime(churned["churned_date"]) - pd.to_datetime(churned["signup_date"])
+    ).dt.days
+
+    assert tenure_at_churn.max() > 365
+
+
+def test_realized_churn_matches_the_configured_rate():
+    customers = _generated_customers(2000, 0.14)
+
+    assert customers["is_churned"].sum() == int(2000 * 0.14)
+
+
+def test_some_active_customers_are_due_to_churn_after_the_window():
+    from app.services.data_generation.definitions import END_DATE
+
+    customers = _generated_customers(2000, 0.14)
+    planned = pd.to_datetime(customers["planned_churn_date"])
+    active = customers["is_churned"] == 0
+
+    assert (active & planned.notna()).sum() > 0
+    assert (planned[active & planned.notna()] > END_DATE).all()
+    # The planned date is generator state, never a recorded churn.
+    assert customers.loc[active, "churned_date"].isna().all()
+
+
+def test_customers_due_to_churn_soon_are_fading_when_the_window_ends():
+    from app.services.data_generation.activity import generate_events
+    from app.services.data_generation.definitions import END_DATE
+
+    customers = _generated_customers(3000, 0.2)
+    events = pd.concat(generate_events(customers, np.random.default_rng(1)))
+    recent = events[pd.to_datetime(events["timestamp"]) >= END_DATE - pd.Timedelta(days=60)]
+    recent_events = recent.groupby("customer_id").size()
+
+    planned = pd.to_datetime(customers["planned_churn_date"])
+    active = customers["is_churned"] == 0
+    due_soon = customers.loc[active & (planned <= END_DATE + pd.Timedelta(days=90)), "customer_id"]
+    staying = customers.loc[active & planned.isna(), "customer_id"]
+
+    assert len(due_soon) >= 5
+    assert recent_events.reindex(due_soon, fill_value=0).mean() < (
+        0.5 * recent_events.reindex(staying, fill_value=0).mean()
+    )
+
+
+def test_dormant_customer_with_busy_sessions_is_reengaged_not_upsold():
+    """Event engagement can stay high while purchases lapse; growth offers to
+    a lapsed (Dormant) account are what the audit's consistency check forbids."""
+    from app.agents.recommendation.rules import _evaluate_rules
+
+    customer = {
+        "risk_tier": "Low", "churn_probability": 0.001, "value_tier": "medium",
+        "payment_failures_90d": 0, "mrr": 149.0, "auto_renew": 1,
+        "sentiment_category": "neutral", "avg_sentiment": 0.0,
+        "support_burden": "low", "support_ticket_count_30d": 0,
+        "segment_code": "dormant", "segment_name": "Dormant",
+        "tenure_days": 400, "engagement_level": "high", "engagement_score": 0.52,
+        "plan_tier": "starter", "total_revenue": 900.0, "days_since_last_order": 93,
+    }
+
+    action, _, _ = _evaluate_rules(customer, top_plan="enterprise")
+
+    assert action == "reengagement_campaign"
+
+
+def test_healthy_champion_in_critical_tier_is_rewarded_not_escalated():
+    """Critical is a relative tier: a Champion with positive sentiment can rank
+    there at well under 1% absolute risk."""
+    from app.agents.recommendation.rules import _evaluate_rules
+
+    customer = {
+        "risk_tier": "Critical", "churn_probability": 0.004, "value_tier": "high",
+        "payment_failures_90d": 0, "mrr": 499.0, "auto_renew": 1,
+        "sentiment_category": "positive", "avg_sentiment": 0.36,
+        "support_burden": "low", "support_ticket_count_30d": 0,
+        "segment_code": "champions", "segment_name": "Champions",
+        "tenure_days": 200, "engagement_level": "medium", "engagement_score": 0.45,
+        "plan_tier": "enterprise", "total_revenue": 5891.0, "days_since_last_order": 12,
+    }
+
+    action, _, _ = _evaluate_rules(customer, top_plan="enterprise")
+
+    assert action == "loyalty_reward"
+
+
+def test_audit_finds_no_inconsistencies_on_a_generated_workspace(thousand_customer_pipeline):
+    """Rank-based tiers can place a healthy Champion in Critical; it must not
+    then receive retention actions, and Dormant accounts get no growth offers."""
+    engine, _ = thousand_customer_pipeline
+    with engine.connect() as connection:
+        failed = connection.execute(text(
+            "SELECT check_name FROM audit_results WHERE passed = 0"
+        )).scalars().all()
+
+    assert failed == []
 
 
 def test_point_in_time_features_ignore_activity_after_each_customers_cutoff(engine):

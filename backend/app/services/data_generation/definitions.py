@@ -146,13 +146,29 @@ def uid(rng: np.random.Generator) -> str:
 
 
 class Lifetime(NamedTuple):
-    """The span over which a customer can generate activity."""
+    """The span over which a customer can generate activity.
+
+    `end` is the last observed day: the churn date, or the end of the data
+    window. `planned_end` is when a customer on their way out leaves, which
+    for some active customers falls after the window; their activity fades
+    toward that date even though the window cuts it short.
+    """
 
     customer: dict[str, Any]
     signup: datetime
     end: datetime
     active_days: int
     is_churned: bool
+    planned_end: datetime | None = None
+
+    @property
+    def churn_prone(self) -> bool:
+        return self.planned_end is not None
+
+    @property
+    def planned_days(self) -> int:
+        """Days from signup to the planned churn, or the observed span."""
+        return (self.planned_end - self.signup).days if self.planned_end else self.active_days
 
 
 def iter_lifetimes(customers: pd.DataFrame) -> Iterator[Lifetime]:
@@ -162,6 +178,10 @@ def iter_lifetimes(customers: pd.DataFrame) -> Iterator[Lifetime]:
         signup = datetime.strptime(customer["signup_date"], DATE_FORMAT)
         is_churned = bool(customer["is_churned"])
         end = datetime.strptime(customer["churned_date"], DATE_FORMAT) if is_churned else END_DATE
+        planned = customer.get("planned_churn_date")
+        planned_end = datetime.strptime(planned, DATE_FORMAT) if isinstance(planned, str) else None
+        if is_churned and planned_end is None:
+            planned_end = end
         active_days = (end - signup).days
         if active_days >= 1:
-            yield Lifetime(customer, signup, end, active_days, is_churned)
+            yield Lifetime(customer, signup, end, active_days, is_churned, planned_end)

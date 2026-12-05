@@ -48,7 +48,10 @@ def generate_dataset(
     Base.metadata.create_all(target_engine)
     counts = {"customers": len(customers)}
     with target_engine.begin() as connection:
-        customers.to_sql("customers", connection, if_exists="append", index=False)
+        # planned_churn_date is generator state, not a recorded fact.
+        customers.drop(columns="planned_churn_date").to_sql(
+            "customers", connection, if_exists="append", index=False,
+        )
         for index, (table, label, generate) in enumerate(stages, start=2):
             if on_stage:
                 on_stage(index, label)

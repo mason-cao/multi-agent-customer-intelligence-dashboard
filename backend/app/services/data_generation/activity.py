@@ -81,7 +81,8 @@ def generate_events(
 def _event_batch(lifetimes: list, rng: np.random.Generator) -> pd.DataFrame:
     n_customers = len(lifetimes)
     active_days = np.array([life.active_days for life in lifetimes])
-    churned = np.array([life.is_churned for life in lifetimes])
+    planned_days = np.array([life.planned_days for life in lifetimes])
+    leaving = np.array([life.churn_prone for life in lifetimes])
     profiles = [EVENT_PROFILES.get(life.customer["company_size"], EVENT_PROFILES["startup"])
                 for life in lifetimes]
     rate_low, rate_high = np.array([rate for rate, _ in profiles]).T
@@ -89,16 +90,21 @@ def _event_batch(lifetimes: list, rng: np.random.Generator) -> pd.DataFrame:
 
     events_per_day = rng.uniform(rate_low, rate_high)
     feature_breadth = rng.integers(breadth_low, breadth_high)
-    event_counts = np.maximum(MIN_EVENTS_PER_CUSTOMER, (events_per_day * active_days).astype(int))
+    event_counts = np.maximum(MIN_EVENTS_PER_CUSTOMER, (events_per_day * planned_days).astype(int))
 
     # One entry per event, pointing back at its customer.
     owner = np.repeat(np.arange(n_customers), event_counts)
-    total = len(owner)
 
-    # Retained customers are active evenly across their lifetime; churned
-    # customers front-load activity and fade out before they leave.
-    lifetime_fraction = np.where(churned[owner], rng.beta(2, 5, total), rng.uniform(0, 1, total))
-    day_offsets = (lifetime_fraction * active_days[owner]).astype(int)
+    # Retained customers are active evenly across their lifetime; customers on
+    # their way out front-load activity and fade before they leave. For those
+    # due to leave after the window, activity past its end is never observed.
+    lifetime_fraction = np.where(
+        leaving[owner], rng.beta(2, 5, len(owner)), rng.uniform(0, 1, len(owner)),
+    )
+    day_offsets = (lifetime_fraction * planned_days[owner]).astype(int)
+    observed = day_offsets < active_days[owner]
+    owner, day_offsets = owner[observed], day_offsets[observed]
+    total = len(owner)
     signups = np.array([life.signup for life in lifetimes], dtype="datetime64[s]")
     timestamps = (
         signups[owner]
