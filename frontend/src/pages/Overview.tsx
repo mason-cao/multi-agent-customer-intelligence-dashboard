@@ -86,7 +86,11 @@ export default function Overview() {
     isError: narrativeError,
   } = useOverviewNarrative();
   const { data: trends } = useOverviewTrends();
-  const { data: agentData, isError: agentsError } = useAgentsSummary();
+  const {
+    data: agentData,
+    isLoading: agentsLoading,
+    isError: agentsError,
+  } = useAgentsSummary();
 
   const kpiList: KpiData[] = kpis
     ? [
@@ -297,7 +301,13 @@ export default function Overview() {
             </h3>
           </div>
 
-          {latestRuns.length > 0 ? (
+          {agentsLoading ? (
+            <div className="space-y-2">
+              {Array.from({ length: 8 }, (_, i) => (
+                <Skeleton key={i} className="h-10 w-full" />
+              ))}
+            </div>
+          ) : latestRuns.length > 0 ? (
             <div className="space-y-2">
               {latestRuns.map((run) => (
                 <div

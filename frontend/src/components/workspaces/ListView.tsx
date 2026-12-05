@@ -1,6 +1,7 @@
 import { LayoutDashboard, Plus, AlertTriangle } from 'lucide-react';
 import type { Workspace } from '../../types/workspace';
 import WorkspaceCard from './WorkspaceCard';
+import Skeleton from '../shared/Skeleton';
 
 export default function ListView({
   workspaces,
@@ -58,17 +59,17 @@ export default function ListView({
         <div className="mt-12 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {Array.from({ length: 3 }).map((_, i) => (
             <div key={i} className={`glass-elevated animate-fade-in-up stagger-${i + 1} overflow-hidden rounded-xl`}>
-              <div className="h-1 shimmer" />
+              <Skeleton className="h-1" />
               <div className="p-6 space-y-4">
                 <div className="flex items-start gap-3">
-                  <div className="h-9 w-9 rounded-lg shimmer" />
+                  <Skeleton className="h-9 w-9" />
                   <div className="flex-1 space-y-2">
-                    <div className="h-4 w-32 rounded shimmer" />
-                    <div className="h-3 w-24 rounded shimmer" />
+                    <Skeleton className="h-4 w-32" />
+                    <Skeleton className="h-3 w-24" />
                   </div>
                 </div>
-                <div className="h-3 w-16 rounded shimmer" />
-                <div className="h-9 w-full rounded-lg shimmer" />
+                <Skeleton className="h-3 w-16" />
+                <Skeleton className="h-9 w-full" />
               </div>
             </div>
           ))}
