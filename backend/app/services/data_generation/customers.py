@@ -34,6 +34,10 @@ PLAN_WEIGHTS_BY_SIZE = {
 }
 PAYMENT_METHODS = ["credit_card", "invoice", "ach"]
 PAYMENT_METHOD_WEIGHTS = [0.60, 0.25, 0.15]
+# (off, on) weights for auto-renewal. Customers on their way out switch it off
+# more often, but not always: when every churned customer had it off, the
+# churn model read the label from this column instead of learning behavior.
+AUTO_RENEW_WEIGHTS = {True: [0.6, 0.4], False: [0.1, 0.9]}
 
 
 def generate_customers(
@@ -122,6 +126,6 @@ def generate_subscriptions(
             "renewal_date": renewal.strftime(DATE_FORMAT),
             "payment_method": rng.choice(PAYMENT_METHODS, p=PAYMENT_METHOD_WEIGHTS),
             "payment_failures_90d": payment_failures,
-            "auto_renew": 0 if is_churned else int(rng.choice([0, 1], p=[0.1, 0.9])),
+            "auto_renew": int(rng.choice([0, 1], p=AUTO_RENEW_WEIGHTS[is_churned])),
         })
     return pd.DataFrame(rows)

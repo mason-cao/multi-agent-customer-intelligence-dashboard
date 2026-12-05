@@ -143,8 +143,7 @@ For advanced private deployments, a site owner can preconfigure owner access ins
    ```
 
 2. Set that value as `ADMIN_API_TOKEN` on the backend service.
-3. For private admin-only frontend deployments, set the same value as `VITE_ADMIN_API_TOKEN` on the frontend service.
-4. For public frontend deployments, do not set `VITE_ADMIN_API_TOKEN`. Owner users can enter the passcode in the Workspaces screen, and public users can still start demo workspaces when `PUBLIC_SYNTHETIC_ACCESS=true`.
+3. Enter that value as the owner passcode in the Workspaces screen. It is kept only in that browser; the frontend build never contains it. Public users can still start demo workspaces when `PUBLIC_SYNTHETIC_ACCESS=true`.
 
 ---
 
@@ -153,7 +152,6 @@ For advanced private deployments, a site owner can preconfigure owner access ins
 | Variable | Service | Required | Description |
 | -------- | ------- | -------- | ----------- |
 | `ADMIN_API_TOKEN` | Backend | Advanced owner setup | Optional deployment-level owner secret compared against the `X-Admin-Token` header |
-| `VITE_ADMIN_API_TOKEN` | Frontend | Private admin deployments | Optional way to send the deployment owner secret automatically from trusted frontend builds |
 | `CORS_ORIGINS` | Backend | Production | Comma-separated allowed frontend origins |
 | `APP_ENV` | Backend | No | Set to `production` for JSON logs and production behavior |
 | `LOG_LEVEL` | Backend | No | Logging threshold, default `INFO` |
@@ -166,7 +164,7 @@ For advanced private deployments, a site owner can preconfigure owner access ins
 
 No external provider key is required for local operation. Narrative summaries use computed data and templates; optional providers assist query routing.
 
-`ADMIN_TOKEN` and `VITE_ADMIN_TOKEN` are accepted as compatibility aliases. If no deployment owner secret is configured, the Workspaces screen lets the first owner create an owner passcode and then stores entered passcodes in that browser under `novacore_admin_token`.
+`ADMIN_TOKEN` is accepted as a compatibility alias for `ADMIN_API_TOKEN`. If no deployment owner secret is configured, the Workspaces screen lets the first owner create an owner passcode and then stores entered passcodes in that browser under `novacore_admin_token`.
 
 ---
 
@@ -206,7 +204,6 @@ The current deployment uses:
 Production checklist:
 
 - Decide whether owner access should use first-run setup or a preconfigured `ADMIN_API_TOKEN`.
-- Set `VITE_ADMIN_API_TOKEN` only for trusted admin-facing deployments.
 - Set `PUBLIC_SYNTHETIC_ACCESS=false` when public visitors should not be able to start demo workspaces.
 - Set `CORS_ORIGINS` to the exact frontend origin.
 - Keep the Railway data volume mounted and backed up.

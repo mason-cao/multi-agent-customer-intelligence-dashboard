@@ -1,8 +1,18 @@
 """ChurnAgent: gradient-boosted churn scores with SHAP-based explanations.
 
-Probabilities come from cross-validation, so each customer is scored by a
-model that never saw them. A second model fitted on everyone supplies the
-SHAP values behind the per-customer risk factors.
+The model predicts churn within the next PREDICTION_HORIZON_DAYS. It trains on
+monthly snapshots: at each cutoff, every customer still active is measured as
+of that date and labelled by whether they churned in the following horizon.
+Measuring everyone at the end of the window instead let the model recognise
+churn that had already happened.
+
+Retained snapshots are sampled down to bound training time and the scores are
+corrected for that sampling, so a probability reads as the chance of churning
+in the next horizon. Only active customers are scored, as of the end of the
+window. Out-of-fold ROC-AUC, with each customer's snapshots kept in one fold,
+reports how well the model separates future churners from customers who
+stayed; a model fitted on every training row supplies the SHAP values behind
+each customer's risk factors.
 """
 
 import json
@@ -12,16 +22,22 @@ from typing import Any, Dict, List, Tuple
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import GradientBoostingClassifier
-from sklearn.model_selection import cross_val_predict
+from sklearn.metrics import roc_auc_score
+from sklearn.model_selection import StratifiedGroupKFold, cross_val_predict
 from sqlalchemy import text
 
 from app.agents.base import BaseAgent
 from app.agents.churn.definitions import (
     CV_FOLDS,
-    DEFAULT_DAYS_UNTIL_RENEWAL,
+    FEATURE_DEFAULTS,
     FEATURE_DISPLAY_NAMES,
+    MIN_NEGATIVE_SAMPLES,
+    MIN_ROC_AUC,
+    MIN_SNAPSHOT_TENURE_DAYS,
     MODEL_FEATURES,
     MODEL_PARAMS,
+    NEGATIVES_PER_POSITIVE,
+    PREDICTION_HORIZON_DAYS,
     SCORING_VERSION,
 )
 from app.agents.churn.explanations import (
@@ -30,7 +46,22 @@ from app.agents.churn.explanations import (
     _top_shap_factors,
 )
 from app.db.outputs import replace_output
-from app.services.feature_engine import REFERENCE_DATE
+from app.services.feature_engine import (
+    REFERENCE_DATE,
+    compute_event_features,
+    compute_revenue_features,
+    compute_sentiment_features,
+    compute_support_features,
+    compute_tenure_features,
+)
+
+POINT_IN_TIME_FEATURES = (
+    compute_event_features,
+    compute_revenue_features,
+    compute_support_features,
+    compute_tenure_features,
+    compute_sentiment_features,
+)
 
 
 class ChurnAgent(BaseAgent):
@@ -40,88 +71,100 @@ class ChurnAgent(BaseAgent):
         return "churn"
 
     def run(self, db) -> Dict[str, Any]:
-        features_df, segments_df, subs_df, customers_df = self._load_inputs(
-            db.connection()
+        conn = db.connection()
+        customers = pd.read_sql(
+            text("SELECT customer_id, signup_date, is_churned, churned_date FROM customers"),
+            conn,
+        )
+        training, keep_fraction = _training_panel(customers)
+        scoring = _scoring_snapshots(customers)
+        self._logger.info(
+            "snapshots_built",
+            training=len(training),
+            training_churned=int(training["label"].sum()),
+            negative_sample_fraction=round(keep_fraction, 4),
+            scoring=len(scoring),
         )
 
-        X, customer_ids = self._build_feature_matrix(
-            features_df, segments_df, subs_df
-        )
+        if scoring.empty:
+            return _failure("No active customers to score")
 
-        if len(customer_ids) == 0:
-            return {
-                "status": "failed",
-                "rows_affected": 0,
-                "tokens_used": 0,
-                "model_used": None,
-                "error": "No customers in feature matrix — upstream agents may have failed",
-            }
-
-        y = (
-            customers_df.set_index("customer_id")
-            .loc[customer_ids, "is_churned"]
-            .values.astype(int)
-        )
-
-        # Stratified folds need at least one churned and one retained customer
+        labels = training["label"].to_numpy(dtype=int)
+        # Stratified folds need at least one churned and one retained snapshot
         # each. Shrink the fold count for tiny workspaces, and say so plainly
         # when there is nothing to learn from.
-        folds = min(CV_FOLDS, int(np.bincount(y, minlength=2).min()))
+        folds = min(CV_FOLDS, int(np.bincount(labels, minlength=2).min()))
         if folds < 2:
-            return {
-                "status": "failed",
-                "rows_affected": 0,
-                "tokens_used": 0,
-                "model_used": None,
-                "error": (
-                    "Churn model needs at least 2 churned and 2 retained customers; "
-                    f"found {int(y.sum())} churned of {len(y)}"
-                ),
-            }
+            return _failure(
+                "Churn model needs at least 2 churned and 2 retained customers; "
+                f"found {int(labels.sum())} churned of {len(labels)}"
+            )
 
-        probabilities = self._cross_validate(X, y, folds)
+        subscriptions = _subscription_features(conn)
+        # Features are computed per cutoff: each round lists a customer once.
+        training = pd.concat(
+            [
+                _with_features(conn, rows, subscriptions)
+                for _, rows in training.groupby("as_of", sort=False)
+            ],
+            ignore_index=True,
+        )
+        y = training["label"].to_numpy(dtype=int)
+        X_train = training[MODEL_FEATURES].to_numpy(dtype=float)
+        X_score = _with_features(conn, scoring, subscriptions)[MODEL_FEATURES].to_numpy(dtype=float)
 
-        model = self._train_model(X, y)
+        # One customer's monthly snapshots are near-duplicates; keeping them in
+        # one fold stops the score from rewarding memorised customers.
+        out_of_fold = cross_val_predict(
+            GradientBoostingClassifier(**MODEL_PARAMS),
+            X_train, y, groups=training["customer_id"],
+            cv=StratifiedGroupKFold(
+                n_splits=folds, shuffle=True, random_state=MODEL_PARAMS["random_state"],
+            ),
+            method="predict_proba",
+        )[:, 1]
+        roc_auc = round(float(roc_auc_score(y, out_of_fold)), 4)
 
-        shap_matrix, global_importance = self._compute_shap(model, X)
+        model = GradientBoostingClassifier(**MODEL_PARAMS).fit(X_train, y)
+        probabilities = _undo_negative_sampling(
+            model.predict_proba(X_score)[:, 1], keep_fraction,
+        )
+        shap_matrix, global_importance = self._compute_shap(model, X_score)
 
         predictions = self._build_predictions(
-            customer_ids, probabilities, shap_matrix, X
+            scoring["customer_id"].to_numpy(), probabilities, shap_matrix, X_score,
         )
-
         replace_output(db, "churn_predictions", predictions)
 
         tier_dist = predictions["risk_tier"].value_counts().to_dict()
         avg_prob = round(float(probabilities.mean()), 4)
-        cv_accuracy = round(
-            float(((probabilities >= 0.5).astype(int) == y).mean()), 4
-        )
-
         self._logger.info(
             "churn_complete",
             rows=len(predictions),
             tier_distribution=tier_dist,
             avg_probability=avg_prob,
-            cv_accuracy=cv_accuracy,
+            roc_auc=roc_auc,
         )
 
         return {
             "status": "completed",
             "rows_affected": len(predictions),
-            "input_count": len(customer_ids),
+            "input_count": len(scoring),
             "tokens_used": 0,
             "model_used": None,
             "churn_summary": {
                 "scoring_version": SCORING_VERSION,
                 "model_type": "GradientBoostingClassifier",
                 "model_params": MODEL_PARAMS,
+                "prediction_horizon_days": PREDICTION_HORIZON_DAYS,
                 "tier_distribution": tier_dist,
                 "avg_churn_probability": avg_prob,
-                "cv_accuracy": cv_accuracy,
+                "roc_auc": roc_auc,
                 "global_feature_importance": global_importance,
                 "total_customers_scored": len(predictions),
-                "known_churned": int(y.sum()),
-                "known_active": int(len(y) - y.sum()),
+                "training_snapshots": len(y),
+                "training_churned": int(y.sum()),
+                "negative_sample_fraction": round(keep_fraction, 4),
             },
         }
 
@@ -161,130 +204,17 @@ class ChurnAgent(BaseAgent):
                         f"Tier '{tier}' dominates at {frac:.1%} (>50%)"
                     )
 
-        # Average probability should be reasonable (15% base churn rate)
         avg = summary.get("avg_churn_probability", -1)
-        if not (0.05 <= avg <= 0.50):
+        if not (0.0 < avg < 0.50):
             errors.append(
-                f"avg_churn_probability {avg} outside range [0.05, 0.50]"
+                f"avg_churn_probability {avg} outside range (0, 0.50)"
             )
 
-        # Cross-validated accuracy sanity check
-        acc = summary.get("cv_accuracy", 0)
-        if acc < 0.65:
-            errors.append(f"cv_accuracy {acc} below 0.65")
+        auc = summary.get("roc_auc", 0)
+        if auc < MIN_ROC_AUC:
+            errors.append(f"roc_auc {auc} below {MIN_ROC_AUC}")
 
         return (len(errors) == 0, errors)
-
-    def _load_inputs(self, conn):
-        """Load the four input tables needed for churn scoring."""
-        features_df = pd.read_sql(
-            text("SELECT * FROM customer_features"), conn
-        )
-        segments_df = pd.read_sql(
-            text("SELECT customer_id, segment_id FROM customer_segments"),
-            conn,
-        )
-        subs_df = pd.read_sql(
-            text(
-                "SELECT customer_id, mrr, payment_failures_90d, "
-                "auto_renew, renewal_date FROM subscriptions"
-            ),
-            conn,
-        )
-        customers_df = pd.read_sql(
-            text("SELECT customer_id, is_churned FROM customers"), conn
-        )
-
-        self._logger.info(
-            "loaded_inputs",
-            features=len(features_df),
-            segments=len(segments_df),
-            subscriptions=len(subs_df),
-            customers=len(customers_df),
-        )
-        return features_df, segments_df, subs_df, customers_df
-
-    def _build_feature_matrix(
-        self, features_df, segments_df, subs_df
-    ):
-        """Merge input tables into a 17-feature matrix aligned to customer_ids."""
-        df = features_df.copy()
-
-        # Merge segment ID (from SegmentationAgent)
-        df = df.merge(segments_df, on="customer_id", how="left")
-        df["segment_id"] = df["segment_id"].fillna(4)  # default "Dormant"
-
-        # Compute days_until_renewal and aggregate per-customer subscriptions
-        subs = subs_df.copy()
-        renewal = pd.to_datetime(subs["renewal_date"], errors="coerce")
-        subs["days_until_renewal"] = (
-            (renewal - pd.Timestamp(REFERENCE_DATE)).dt.days
-            .clip(lower=0)
-            .fillna(DEFAULT_DAYS_UNTIL_RENEWAL)
-        )
-        subs_agg = (
-            subs.groupby("customer_id")
-            .agg(
-                {
-                    "mrr": "sum",
-                    "payment_failures_90d": "sum",
-                    "auto_renew": "min",  # 0 if any sub is not auto-renew
-                    "days_until_renewal": "min",  # nearest renewal
-                }
-            )
-            .reset_index()
-        )
-        df = df.merge(subs_agg, on="customer_id", how="left")
-
-        # Fill defaults for sparse columns
-        defaults = {
-            "avg_sentiment": 0.0,   # neutral
-            "nps_score": 5.0,       # mid-scale
-            "mrr": 0.0,
-            "payment_failures_90d": 0,
-            "auto_renew": 1,
-            "days_until_renewal": DEFAULT_DAYS_UNTIL_RENEWAL,
-            "segment_id": 4,
-        }
-        for col, val in defaults.items():
-            if col in df.columns:
-                df[col] = df[col].fillna(val)
-
-        # Safety: ensure every MODEL_FEATURES column exists
-        for feat in MODEL_FEATURES:
-            if feat not in df.columns:
-                df[feat] = 0
-
-        customer_ids = df["customer_id"].values
-        X = df[MODEL_FEATURES].values.astype(float)
-        X = np.nan_to_num(X, nan=0.0)
-
-        self._logger.info("feature_matrix_built", shape=list(X.shape))
-        return X, customer_ids
-
-    def _cross_validate(self, X, y, folds: int):
-        """Generate out-of-fold churn probabilities via stratified CV."""
-        probabilities = cross_val_predict(
-            GradientBoostingClassifier(**MODEL_PARAMS),
-            X, y, cv=folds, method="predict_proba",
-        )[:, 1]
-
-        self._logger.info(
-            "cross_validation_complete",
-            avg_probability=round(float(probabilities.mean()), 4),
-        )
-        return probabilities
-
-    def _train_model(self, X, y):
-        """Train a GradientBoosting classifier on the full dataset for SHAP."""
-        model = GradientBoostingClassifier(**MODEL_PARAMS)
-        model.fit(X, y)
-        self._logger.info(
-            "model_trained",
-            samples=len(y),
-            churn_rate=round(float(y.mean()), 4),
-        )
-        return model
 
     def _compute_shap(self, model, X):
         """Compute per-customer SHAP values and global feature importance."""
@@ -346,3 +276,100 @@ class ChurnAgent(BaseAgent):
             )
 
         return pd.DataFrame(rows)
+
+
+def _failure(error: str) -> Dict[str, Any]:
+    return {
+        "status": "failed",
+        "rows_affected": 0,
+        "tokens_used": 0,
+        "model_used": None,
+        "error": error,
+    }
+
+
+def _training_panel(customers: pd.DataFrame) -> Tuple[pd.DataFrame, float]:
+    """Monthly at-risk snapshots, labelled by churn within the next horizon.
+
+    Cutoffs step back one horizon at a time from the last fully observed one.
+    At each, a customer is at risk with enough history behind them and no
+    churn yet. Every churn snapshot is kept and retained snapshots are sampled;
+    returns the rows and the fraction of retained snapshots kept.
+    """
+    horizon = pd.Timedelta(days=PREDICTION_HORIZON_DAYS)
+    min_history = pd.Timedelta(days=MIN_SNAPSHOT_TENURE_DAYS)
+    signup = pd.to_datetime(customers["signup_date"], errors="coerce")
+    churn_date = pd.to_datetime(customers["churned_date"], errors="coerce")
+    churned = customers["is_churned"].astype(bool)
+    # A churned customer without a churn date cannot be placed in time.
+    placeable = signup.notna() & ~(churned & churn_date.isna())
+
+    rounds = []
+    cutoff = pd.Timestamp(REFERENCE_DATE) - horizon
+    while placeable.any() and cutoff - min_history >= signup[placeable].min():
+        at_risk = (
+            placeable
+            & (signup <= cutoff - min_history)
+            & (churn_date.isna() | (churn_date > cutoff))
+        )
+        rounds.append(pd.DataFrame({
+            "customer_id": customers.loc[at_risk, "customer_id"],
+            "as_of": cutoff,
+            "label": (churn_date[at_risk] <= cutoff + horizon).astype(int),
+        }))
+        cutoff -= horizon
+
+    columns = ["customer_id", "as_of", "label"]
+    panel = pd.concat(rounds, ignore_index=True) if rounds else pd.DataFrame(columns=columns)
+    positives = panel[panel["label"] == 1]
+    negatives = panel[panel["label"] == 0]
+    keep = min(len(negatives), max(MIN_NEGATIVE_SAMPLES, NEGATIVES_PER_POSITIVE * len(positives)))
+    sampled = negatives.sample(n=keep, random_state=MODEL_PARAMS["random_state"])
+    keep_fraction = keep / len(negatives) if len(negatives) else 1.0
+    return pd.concat([positives, sampled], ignore_index=True)[columns], keep_fraction
+
+
+def _undo_negative_sampling(probabilities: np.ndarray, keep_fraction: float) -> np.ndarray:
+    """Map scores from the sampled training set back to the full population.
+
+    Keeping a fraction f of retained rows multiplies the odds of churn by 1/f,
+    so the population odds are the model's odds times f.
+    """
+    scaled = probabilities * keep_fraction
+    return scaled / (scaled + 1.0 - probabilities)
+
+
+def _scoring_snapshots(customers: pd.DataFrame) -> pd.DataFrame:
+    """Active customers, measured at the end of the data window."""
+    active = customers[~customers["is_churned"].astype(bool)]
+    return pd.DataFrame({
+        "customer_id": active["customer_id"],
+        "as_of": pd.Timestamp(REFERENCE_DATE),
+    }).reset_index(drop=True)
+
+
+def _subscription_features(conn) -> pd.DataFrame:
+    """Per-customer MRR, payment failures, and auto-renewal (0 if any
+    subscription has it off). The source data has no history for these."""
+    subscriptions = pd.read_sql(
+        text("SELECT customer_id, mrr, payment_failures_90d, auto_renew FROM subscriptions"),
+        conn,
+    )
+    return (
+        subscriptions.groupby("customer_id")
+        .agg({"mrr": "sum", "payment_failures_90d": "sum", "auto_renew": "min"})
+        .reset_index()
+    )
+
+
+def _with_features(conn, snapshots: pd.DataFrame, subscriptions: pd.DataFrame) -> pd.DataFrame:
+    """The snapshots, in order, with MODEL_FEATURES measured at each cutoff.
+    Each customer may appear only once."""
+    frame = snapshots
+    for compute in POINT_IN_TIME_FEATURES:
+        frame = frame.merge(
+            compute(conn, snapshots[["customer_id", "as_of"]]),
+            on="customer_id", how="left",
+        )
+    frame = frame.merge(subscriptions, on="customer_id", how="left")
+    return frame.fillna(FEATURE_DEFAULTS)

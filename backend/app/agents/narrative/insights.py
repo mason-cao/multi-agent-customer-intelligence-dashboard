@@ -18,7 +18,7 @@ def _generate_insights(s: Dict[str, Any]) -> List[Dict[str, Any]]:
 
     insights.append({
         "text": (
-            f"{s['high_risk_pct']:.1f}% of customers "
+            f"{s['high_risk_pct']:.1f}% of active customers "
             f"({s['high_risk_count']:,}) are at high or critical churn risk."
         ),
         "importance": min(100, s["high_risk_pct"] * 2.5),
@@ -99,12 +99,12 @@ def _generate_insights(s: Dict[str, Any]) -> List[Dict[str, Any]]:
         })
 
     if s["retention_count"] > 0:
-        ret_pct = s["retention_count"] / s["total_customers"] * 100
+        ret_pct = s["retention_count"] / s["recommended_customers"] * 100
         if ret_pct > 40:
             insights.append({
                 "text": (
                     f"Retention actions dominate recommendations at "
-                    f"{ret_pct:.1f}% of the customer base, indicating "
+                    f"{ret_pct:.1f}% of active customers, indicating "
                     f"systemic retention pressure."
                 ),
                 "importance": min(80, 40 + ret_pct * 0.5),
@@ -160,7 +160,7 @@ def _generate_insights(s: Dict[str, Any]) -> List[Dict[str, Any]]:
         })
 
     if s["growth_count"] > 0:
-        growth_pct = s["growth_count"] / s["total_customers"] * 100
+        growth_pct = s["growth_count"] / s["recommended_customers"] * 100
         insights.append({
             "text": (
                 f"{s['growth_count']:,} customers ({growth_pct:.1f}%) are "

@@ -11,6 +11,8 @@ from pydantic import (
     field_validator,
 )
 
+from app.services.pipeline import FIRST_AGENT_STAGE
+
 
 WorkspaceScenario = Literal[
     "velocity_saas",
@@ -25,9 +27,10 @@ WorkspaceScenario = Literal[
 class WorkspaceCreate(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     scenario: WorkspaceScenario
-    industry: Optional[str] = None
+    industry: Optional[str] = Field(default=None, max_length=80)
     customer_count: Optional[int] = Field(default=None, ge=100, le=10000)
-    seed: Optional[int] = None
+    # NumPy's generator takes a non-negative seed; 32 bits also fits SQLite.
+    seed: Optional[int] = Field(default=None, ge=0, le=2**32 - 1)
     churn_rate: Optional[float] = Field(default=None, ge=0.05, le=0.30)
     include_outage: Optional[bool] = None
     scenario_description: Optional[str] = Field(default=None, max_length=500)
@@ -106,7 +109,7 @@ class WorkspaceResponse(BaseModel):
         msg = self.error_message
         if msg.startswith("Timeout"):
             return "This workspace took too long to set up. You can try again."
-        if "generate_data" in msg or "generate_dataset" in msg:
+        if self.stage_index and self.stage_index < FIRST_AGENT_STAGE:
             return "Something went wrong while generating company data. You can try again."
         return "Something went wrong while setting up this workspace. You can try again."
 

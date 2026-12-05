@@ -92,6 +92,8 @@ def _aggregate_metrics(engine) -> Dict[str, Any]:
         text("SELECT customer_id, churn_probability, risk_tier FROM churn_predictions"),
         engine,
     )
+    # Churn risk is scored only for customers who have not churned yet.
+    s["active_customers"] = len(churn)
     s["avg_churn_prob"] = float(churn["churn_probability"].mean())
     s["risk_tier_dist"] = churn["risk_tier"].value_counts().to_dict()
     s["critical_count"] = int(s["risk_tier_dist"].get("Critical", 0))
@@ -99,7 +101,7 @@ def _aggregate_metrics(engine) -> Dict[str, Any]:
         s["critical_count"] + int(s["risk_tier_dist"].get("High", 0))
     )
     s["high_risk_pct"] = round(
-        s["high_risk_count"] / s["total_customers"] * 100, 1
+        s["high_risk_count"] / max(1, s["active_customers"]) * 100, 1
     )
 
     # Churn by segment
@@ -174,11 +176,12 @@ def _aggregate_metrics(engine) -> Dict[str, Any]:
 
     recs = pd.read_sql(
         text(
-            "SELECT action_code, action_label, action_category, "
+            "SELECT customer_id, action_code, action_label, action_category, "
             "action_priority, urgency_score FROM recommendations"
         ),
         engine,
     )
+    s["recommended_customers"] = int(recs["customer_id"].nunique())
     s["rec_action_dist"] = recs["action_code"].value_counts().to_dict()
     s["rec_action_labels"] = (
         recs.drop_duplicates("action_code")

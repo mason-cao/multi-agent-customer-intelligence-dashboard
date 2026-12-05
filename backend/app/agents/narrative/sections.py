@@ -59,7 +59,7 @@ def _build_executive_overview(
     para1 = (
         f"{intro}Across {s['total_customers']:,} customers generating "
         f"{s['total_revenue_fmt']} in cumulative revenue, {company} "
-        f"identifies {s['high_risk_count']:,} customers "
+        f"identifies {s['high_risk_count']:,} active customers "
         f"({s['high_risk_pct']:.1f}%) at high or critical churn risk. "
         f"Average customer sentiment is {s['sentiment_label']} "
         f"({s['avg_sentiment']:.2f}), and "
@@ -104,14 +104,14 @@ def _build_churn_analysis(
     tier_lines = []
     for tier in ["Critical", "High", "Medium", "Low"]:
         count = s["risk_tier_dist"].get(tier, 0)
-        pct = round(count / s["total_customers"] * 100, 1)
+        pct = round(count / max(1, s["active_customers"]) * 100, 1)
         tier_lines.append(f"{tier}: {count:,} ({pct}%)")
     tier_str = ", ".join(tier_lines)
 
     para1 = (
         f"Churn risk is distributed as: {tier_str}. "
-        f"The average predicted churn probability is "
-        f"{s['avg_churn_prob']:.1%} across the customer base."
+        f"The average predicted 30-day churn probability is "
+        f"{s['avg_churn_prob']:.1%} across {s['active_customers']:,} active customers."
     )
 
     # Where risk concentrates
@@ -224,7 +224,7 @@ def _build_action_priorities(
 
     para1 = (
         f"The recommendation engine has assigned actions to all "
-        f"{s['total_customers']:,} customers. "
+        f"{s['recommended_customers']:,} active customers. "
         f"{s['immediate_count']:,} require immediate intervention (P1), "
         f"and {s['urgent_count']:,} are urgent (P1-P2). "
         f"Average urgency across all recommendations is "
@@ -235,7 +235,7 @@ def _build_action_priorities(
     cat_lines = []
     for cat in ["retention", "support", "growth", "monitoring"]:
         count = s["rec_category_dist"].get(cat, 0)
-        pct = round(count / s["total_customers"] * 100, 1)
+        pct = round(count / max(1, s["recommended_customers"]) * 100, 1)
         cat_lines.append(f"{cat.title()}: {count:,} ({pct}%)")
     para2 = "Action categories: " + ", ".join(cat_lines) + "."
 
@@ -287,6 +287,7 @@ def _section_metrics(s: Dict, summary_type: str) -> Dict[str, Any]:
     if summary_type == "executive_overview":
         return {
             "total_customers": s["total_customers"],
+            "active_customers": s["active_customers"],
             "total_revenue": s["total_revenue"],
             "high_risk_count": s["high_risk_count"],
             "high_risk_pct": s["high_risk_pct"],
@@ -304,6 +305,7 @@ def _section_metrics(s: Dict, summary_type: str) -> Dict[str, Any]:
         }
     if summary_type == "churn_analysis":
         return {
+            "active_customers": s["active_customers"],
             "risk_tier_dist": s["risk_tier_dist"],
             "avg_churn_prob": round(s["avg_churn_prob"], 4),
             "high_value_at_risk_count": s["high_value_at_risk_count"],

@@ -39,8 +39,9 @@ export async function request<T>(path: string, options: RequestOptions = {}, bod
   const headers = new Headers(init.headers);
   headers.set('Accept', 'application/json');
   if (body !== undefined) headers.set('Content-Type', 'application/json');
-  const adminToken = localStorage.getItem(ADMIN_TOKEN_STORAGE_KEY) ||
-    import.meta.env?.VITE_ADMIN_API_TOKEN || import.meta.env?.VITE_ADMIN_TOKEN;
+  // Only a passcode the owner entered in this browser. A build-time env token
+  // would be compiled into the public bundle for every visitor.
+  const adminToken = localStorage.getItem(ADMIN_TOKEN_STORAGE_KEY);
   if (adminToken) headers.set('X-Admin-Token', adminToken);
   if (workspace?.id && workspace.token) {
     headers.set('X-Workspace-ID', workspace.id);

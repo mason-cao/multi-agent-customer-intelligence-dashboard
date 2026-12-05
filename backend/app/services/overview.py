@@ -118,7 +118,7 @@ def build_kpis(db: Session) -> OverviewKpis:
             trend_label="% vs prior 30d",
         ),
         churn_risk=KpiCard(
-            label="Avg Churn Risk",
+            label="Avg 30-Day Churn Risk",
             value=f"{avg_churn * 100:.1f}%",
             trend_label=f"{high_risk:,} high/critical-risk accounts",
         ),
@@ -226,7 +226,8 @@ def build_narrative(db: Session) -> NarrativeResponse:
         company = context.get("company_name") or "the platform"
         summary = (
             f"Across {total:,} customers, {company} shows a {churn_pct:.1f}% average "
-            f"churn probability with {sentiment_label} overall sentiment. "
+            f"30-day churn probability among active accounts, with {sentiment_label} "
+            f"overall sentiment. "
             f"{high_risk:,} accounts are flagged as high or critical risk."
         )
         generated_at = None

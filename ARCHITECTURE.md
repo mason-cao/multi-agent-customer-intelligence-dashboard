@@ -121,8 +121,8 @@ Two independent database layers serve different purposes:
 | `customer_features` | 5,000 | BehaviorAgent |
 | `customer_segments` | 5,000 | SegmentationAgent |
 | `sentiment_results` | ~18,700 | SentimentAgent |
-| `churn_predictions` | 5,000 | ChurnAgent |
-| `recommendations` | 5,000 | RecommendationAgent |
+| `churn_predictions` | ~4,250 (active customers) | ChurnAgent |
+| `recommendations` | ~4,250 (active customers) | RecommendationAgent |
 | `executive_summaries` | 7 | NarrativeAgent |
 | `audit_results` | 44 | AuditAgent |
 | `query_results` | on demand | QueryAgent |
@@ -186,12 +186,12 @@ Stage 10: SentimentAgent
           └── Writes: sentiment_results (per-text sentiment labels + scores)
                 │
 Stage 11: ChurnAgent
-          ├── Reads: customer_features, customer_segments
-          └── Writes: churn_predictions (probability + SHAP explanations)
+          ├── Reads: behavior_events, orders, support_tickets, feedback, sentiment_results, subscriptions
+          └── Writes: churn_predictions (30-day probability + SHAP explanations, active customers)
                 │
 Stage 12: RecommendationAgent
           ├── Reads: customer_features, customer_segments, churn_predictions
-          └── Writes: recommendations (next-best-action per customer)
+          └── Writes: recommendations (next-best-action per active customer)
                 │
 Stage 13: NarrativeAgent
           ├── Reads: all agent output tables
@@ -232,11 +232,14 @@ Provider calls are used only for narrative generation and query intent classific
 
 ### ML Components
 
-**ChurnAgent** trains a `GradientBoostingClassifier` on the generated customer data using cross-validation:
-- Features: 17 behavioral metrics from `customer_features`
-- Target: derived churn label from subscription and activity patterns
+**ChurnAgent** trains a `GradientBoostingClassifier` to predict churn within the next 30 days:
+- Training rows: monthly snapshots of every customer still active at each cutoff, labelled by whether they churned in the following 30 days. Features are measured as of the cutoff through the same `feature_engine` queries the BehaviorAgent uses, so nothing recorded after a customer left can reach the model.
+- Features: 15 point-in-time metrics (logins, feature breadth, sessions, orders, support volume, sentiment, NPS, tenure, MRR, payment failures, auto-renewal). Subscription attributes have no history in the source data, so they are treated as fixed.
+- Sampling: every churn snapshot is kept and retained snapshots are sampled to bound training time; scores are corrected for the sampling rate, so a probability reads as the 30-day chance of churning.
+- Validation: out-of-fold ROC-AUC with each customer's snapshots kept in one fold.
+- Scoring: active customers only, as of the end of the data window. Customers who already churned get no score and no recommendation.
 - Explainability: SHAP `TreeExplainer` computes per-customer feature attributions
-- Risk tiers: rank-based percentile bucketing (High/Medium/Low) for population-relative risk
+- Risk tiers: rank-based percentile bucketing (Critical/High/Medium/Low) for population-relative risk
 
 **SegmentationAgent** uses an RFM (Recency, Frequency, Monetary) waterfall classification:
 - 5 segments: Champions, Loyal, At Risk, Needs Attention, New

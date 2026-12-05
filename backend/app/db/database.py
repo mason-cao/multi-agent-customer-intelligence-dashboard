@@ -10,6 +10,8 @@ from app.security.auth import (
     workspace_token_matches,
 )
 
+# Legacy global database, used only by the dev CLI scripts in scripts/.
+# The API never reads it: dashboard routes go through get_db() below.
 DATABASE_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__)))),
     "data",

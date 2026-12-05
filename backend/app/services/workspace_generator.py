@@ -59,6 +59,10 @@ class GenerationStartStatus(str, Enum):
     START_FAILED = "start_failed"
 
 
+class PipelineAbort(RuntimeError):
+    """A critical agent failed. The message comes from the pipeline policy."""
+
+
 @dataclass(frozen=True)
 class GenerationStartResult:
     status: GenerationStartStatus
@@ -282,7 +286,7 @@ def _run_generation(workspace_id: str):
         )
         for outcome in pipeline:
             if outcome.action == "fatal":
-                raise RuntimeError(outcome.message)
+                raise PipelineAbort(outcome.message)
             if outcome.message:
                 warnings.append(outcome.message)
         _check_timeout()
@@ -308,8 +312,19 @@ def _run_generation(workspace_id: str):
         logger.exception("generation_failed", workspace_id=workspace_id)
         update_workspace_status(
             workspace_id, "failed",
-            error_message=f"{type(exc).__name__}: {exc}",
+            error_message=_stored_failure_message(exc),
         )
+
+
+def _stored_failure_message(exc: Exception) -> str:
+    """Failure text for the workspace record, which any token holder can read.
+
+    Only messages this module writes are kept verbatim. Other exception text
+    can carry file paths or SQL, so it stays in the server log.
+    """
+    if isinstance(exc, (TimeoutError, PipelineAbort)):
+        return f"{type(exc).__name__}: {exc}"
+    return f"{type(exc).__name__} (details in server logs)"
 
 
 def _write_workspace_context(engine, config: dict):

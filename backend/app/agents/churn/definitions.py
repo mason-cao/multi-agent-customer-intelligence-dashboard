@@ -1,14 +1,29 @@
 """Churn configuration shared by computation and validation."""
 
 
-SCORING_VERSION = "gb-v1"
+SCORING_VERSION = "gb-v2-point-in-time"
 
+# The model predicts churn within this many days. Training rows are monthly
+# snapshots of every customer still active at each cutoff, labelled by whether
+# they churned in the following horizon, so the model learns what churn looks
+# like ahead of time instead of after it happened.
+PREDICTION_HORIZON_DAYS = 30
+# A snapshot needs some history behind it to describe a customer at all.
+MIN_SNAPSHOT_TENURE_DAYS = 30
+# Every churn snapshot is kept; retained snapshots are sampled down to this
+# many per churn snapshot (but at least MIN_NEGATIVE_SAMPLES) to bound training
+# time, and scores are corrected back for the sampling rate.
+NEGATIVES_PER_POSITIVE = 10
+MIN_NEGATIVE_SAMPLES = 2000
+
+# Every feature is measured as of the snapshot. Engagement score and segment
+# are left out: both are derived from end-of-window activity, so for a churned
+# customer they describe the account after it had already gone quiet.
 MODEL_FEATURES = [
     "login_frequency_7d",
     "login_frequency_30d",
     "feature_usage_breadth",
     "session_duration_avg",
-    "engagement_score",
     "total_revenue",
     "order_count",
     "days_since_last_order",
@@ -16,19 +31,36 @@ MODEL_FEATURES = [
     "support_ticket_count_30d",
     "avg_sentiment",
     "nps_score",
+    "tenure_days",
     "mrr",
     "payment_failures_90d",
     "auto_renew",
-    "days_until_renewal",
-    "segment_id",
 ]
+
+# Value for a snapshot with no source rows behind a feature.
+FEATURE_DEFAULTS = {
+    "login_frequency_7d": 0,
+    "login_frequency_30d": 0,
+    "feature_usage_breadth": 0,
+    "session_duration_avg": 0.0,
+    "total_revenue": 0.0,
+    "order_count": 0,
+    "days_since_last_order": 999,
+    "avg_order_value": 0.0,
+    "support_ticket_count_30d": 0,
+    "avg_sentiment": 0.0,  # neutral
+    "nps_score": 5.0,  # mid-scale
+    "tenure_days": 0,
+    "mrr": 0.0,
+    "payment_failures_90d": 0,
+    "auto_renew": 1,
+}
 
 FEATURE_DISPLAY_NAMES = {
     "login_frequency_7d": "recent login activity",
     "login_frequency_30d": "login frequency",
     "feature_usage_breadth": "feature adoption breadth",
     "session_duration_avg": "session duration",
-    "engagement_score": "engagement score",
     "total_revenue": "total revenue",
     "order_count": "purchase frequency",
     "days_since_last_order": "purchase recency",
@@ -36,11 +68,10 @@ FEATURE_DISPLAY_NAMES = {
     "support_ticket_count_30d": "support ticket volume",
     "avg_sentiment": "customer sentiment",
     "nps_score": "NPS score",
+    "tenure_days": "customer tenure",
     "mrr": "monthly recurring revenue",
     "payment_failures_90d": "payment failures",
     "auto_renew": "auto-renewal status",
-    "days_until_renewal": "time until renewal",
-    "segment_id": "customer segment",
 }
 
 RISK_DESCRIPTORS = {
@@ -48,7 +79,6 @@ RISK_DESCRIPTORS = {
     "login_frequency_30d": ("declining login frequency", "consistent login activity"),
     "feature_usage_breadth": ("narrow feature adoption", "broad feature usage"),
     "session_duration_avg": ("short session durations", "healthy session engagement"),
-    "engagement_score": ("low engagement", "strong engagement"),
     "total_revenue": ("low revenue contribution", "significant revenue history"),
     "order_count": ("low purchase frequency", "active purchasing"),
     "days_since_last_order": ("long time since last purchase", "recent purchase activity"),
@@ -56,11 +86,10 @@ RISK_DESCRIPTORS = {
     "support_ticket_count_30d": ("high support ticket volume", "low support needs"),
     "avg_sentiment": ("negative sentiment", "positive sentiment"),
     "nps_score": ("low NPS rating", "high NPS rating"),
+    "tenure_days": ("early in the customer lifecycle", "established relationship"),
     "mrr": ("low monthly revenue", "healthy monthly revenue"),
     "payment_failures_90d": ("recent payment failures", "clean payment history"),
     "auto_renew": ("auto-renewal disabled", "auto-renewal active"),
-    "days_until_renewal": ("imminent renewal deadline", "distant renewal date"),
-    "segment_id": ("at-risk customer segment", "healthy customer segment"),
 }
 
 TIER_PERCENTILE_BREAKS = [
@@ -80,6 +109,6 @@ MODEL_PARAMS = {
 }
 
 CV_FOLDS = 5
-
-# Renewal horizon assumed for customers with no subscription on record.
-DEFAULT_DAYS_UNTIL_RENEWAL = 180
+# Out-of-fold ROC-AUC below this means the model barely separates customers
+# who went on to churn from those who stayed.
+MIN_ROC_AUC = 0.70

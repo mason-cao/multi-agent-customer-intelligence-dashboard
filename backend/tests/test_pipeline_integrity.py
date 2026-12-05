@@ -119,8 +119,13 @@ def test_generated_dataset_runs_every_agent_and_keeps_one_run_id(pipeline_engine
     ]
     with pipeline_engine.connect() as connection:
         assert connection.execute(text("SELECT COUNT(DISTINCT run_id) FROM agent_runs")).scalar_one() == 1
-        for table in ("customer_features", "customer_segments", "churn_predictions", "recommendations"):
+        for table in ("customer_features", "customer_segments"):
             assert connection.execute(text(f"SELECT COUNT(*) FROM {table}")).scalar_one() == 100
+        # Churn risk and next-best actions apply only to customers still active.
+        active = connection.execute(text("SELECT COUNT(*) FROM customers WHERE is_churned = 0")).scalar_one()
+        assert 0 < active < 100
+        for table in ("churn_predictions", "recommendations"):
+            assert connection.execute(text(f"SELECT COUNT(*) FROM {table}")).scalar_one() == active
         assert connection.execute(text("SELECT COUNT(*) FROM executive_summaries")).scalar_one() == 7
         assert connection.execute(text("SELECT COUNT(*) FROM query_results WHERE query_status = 'error'")).scalar_one() == 0
 

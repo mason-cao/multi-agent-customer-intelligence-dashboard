@@ -471,3 +471,78 @@ async def test_dashboard_routes_404_for_missing_workspace_database(client):
         },
     )
     assert resp.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_admin_token_with_non_ascii_bytes_is_rejected_not_crashed(client):
+    # Starlette decodes header bytes as latin-1, so this arrives as "é".
+    resp = await client.get("/api/workspaces", headers={"X-Admin-Token": b"\xe9"})
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == "Invalid admin token"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("seed", [-1, 2**64])
+async def test_create_workspace_rejects_seed_outside_generator_range(client, seed):
+    resp = await client.post("/api/workspaces", headers=ADMIN_HEADERS, json={
+        "name": "Bad Seed",
+        "scenario": "velocity_saas",
+        "seed": seed,
+    })
+    assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_create_workspace_rejects_oversized_industry(client):
+    resp = await client.post("/api/workspaces", headers=ADMIN_HEADERS, json={
+        "name": "Long Industry",
+        "scenario": "custom",
+        "industry": "x" * 81,
+    })
+    assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_delete_is_refused_while_a_worker_still_owns_the_workspace(client):
+    """A poll-side timeout marks the record failed while its worker keeps
+    writing; deleting then would leave an orphaned database file behind."""
+    from app.services import workspace_generator as generator
+    from app.services.workspace_manager import get_workspace, update_workspace_status
+
+    create = await client.post("/api/workspaces", headers=ADMIN_HEADERS, json={
+        "name": "Timed Out Worker",
+        "scenario": "velocity_saas",
+    })
+    ws_id = create.json()["id"]
+    update_workspace_status(ws_id, "failed", error_message="Timeout: test")
+    with generator._GENERATION_LOCK:
+        generator._ACTIVE_GENERATIONS.add(ws_id)
+
+    resp = await client.delete(f"/api/workspaces/{ws_id}", headers=ADMIN_HEADERS)
+
+    assert resp.status_code == 409
+    assert get_workspace(ws_id) is not None
+
+
+def test_regeneration_blocks_dashboard_reads_before_removing_database(monkeypatch):
+    """Dashboard requests must see 'generating' (409) rather than a missing
+    database (404, which makes the frontend drop the workspace)."""
+    from app.services import workspace_manager
+    from app.services.workspace_manager import (
+        create_workspace,
+        get_workspace,
+        prepare_for_regeneration,
+        update_workspace_status,
+    )
+
+    workspace = create_workspace("Regenerate Order", "velocity_saas")
+    update_workspace_status(workspace.id, "ready")
+    status_when_removed = []
+    monkeypatch.setattr(
+        workspace_manager,
+        "_remove_workspace_database",
+        lambda workspace_id: status_when_removed.append(get_workspace(workspace_id).status),
+    )
+
+    assert prepare_for_regeneration(workspace.id)
+    assert status_when_removed == ["generating"]

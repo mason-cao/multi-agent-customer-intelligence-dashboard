@@ -129,7 +129,7 @@ def _handle_customer_lookup(engine, params: Optional[Dict[str, Any]] = None) -> 
         }
     df = pd.read_sql(
         text(
-            "SELECT c.customer_id, c.name, c.company, c.industry, c.plan_tier, "
+            "SELECT c.customer_id, c.name, c.company, c.industry, c.plan_tier, c.is_churned, "
             "cf.total_revenue, cf.engagement_score, "
             "cp.churn_probability, cp.risk_tier, cs.segment_name "
             "FROM customers c "
@@ -143,7 +143,8 @@ def _handle_customer_lookup(engine, params: Optional[Dict[str, Any]] = None) -> 
         engine,
         params={"like": f"%{term}%", "exact": term},
     )
-    rows = df.to_dict("records")
+    # Churned customers have no churn score; keep their NULLs as None, not NaN.
+    rows = df.astype(object).where(df.notna(), None).to_dict("records")
     if not rows:
         return {
             "answer_text": f"No customer matched '{term}'.",
@@ -153,12 +154,14 @@ def _handle_customer_lookup(engine, params: Optional[Dict[str, Any]] = None) -> 
         }
     answer = f"{len(rows)} match(es) for '{term}':\n"
     for r in rows:
+        r["is_churned"] = bool(r.get("is_churned"))
         churn = r.get("churn_probability")
-        churn_txt = (
-            f"{churn:.1%} churn ({r.get('risk_tier')})"
-            if churn is not None
-            else "no churn score"
-        )
+        if r["is_churned"]:
+            churn_txt = "already churned"
+        elif churn is not None:
+            churn_txt = f"{churn:.1%} churn ({r.get('risk_tier')})"
+        else:
+            churn_txt = "no churn score"
         answer += (
             f"  {r['name']} at {r['company']} — "
             f"{r.get('segment_name') or 'unsegmented'}, {churn_txt}\n"

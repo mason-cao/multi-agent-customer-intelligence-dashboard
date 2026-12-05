@@ -39,7 +39,11 @@ def require_admin_token(request: Request) -> None:
     if configured_token:
         if not supplied_token:
             raise HTTPException(status_code=401, detail="Admin token required")
-        if not hmac.compare_digest(supplied_token, configured_token):
+        # Compare bytes: compare_digest raises on non-ASCII str, and header
+        # values can carry any latin-1 character.
+        if not hmac.compare_digest(
+            supplied_token.encode("utf-8"), configured_token.encode("utf-8"),
+        ):
             raise HTTPException(status_code=403, detail="Invalid admin token")
         return
 

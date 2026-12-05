@@ -1,6 +1,7 @@
 """Run approved analytics queries and record their outcomes."""
 
 import json
+import math
 import time
 import uuid
 from datetime import datetime, timezone
@@ -23,6 +24,21 @@ from app.utils.privacy import text_log_metadata
 
 
 QUERY_VERSION = "intent-v2"
+
+
+def _without_nan(value: Any) -> Any:
+    """Replace NaN, which pandas uses for SQL NULL, with None.
+
+    json.dumps would write it as the bare token NaN, which is not JSON, and
+    FastAPI refuses to send it.
+    """
+    if isinstance(value, float) and math.isnan(value):
+        return None
+    if isinstance(value, dict):
+        return {key: _without_nan(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_without_nan(item) for item in value]
+    return value
 
 QUERY_RESULT_COLUMNS = [
     "query_id", "original_question", "matched_intent", "query_status",
@@ -128,7 +144,9 @@ class QueryAgent(BaseAgent):
                 response.update(
                     query_status="success",
                     answer_text=result["answer_text"],
-                    structured_result=json.dumps(result["structured_result"], default=str),
+                    structured_result=json.dumps(
+                        _without_nan(result["structured_result"]), default=str,
+                    ),
                     source_tables=result["source_tables"],
                     row_count=result.get("row_count"),
                     result_kind=result.get("result_kind", meta.get("result_kind", "table")),

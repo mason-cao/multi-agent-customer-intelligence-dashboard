@@ -194,6 +194,14 @@ export default function Customer360() {
                             size="md"
                             className="min-w-14 justify-center capitalize"
                           />
+                        ) : c.is_churned ? (
+                          // Churn risk is scored only for customers who can still leave.
+                          <Badge
+                            color={PALETTE.muted}
+                            label="Churned"
+                            size="md"
+                            className="min-w-14 justify-center"
+                          />
                         ) : (
                           <span className="text-xs text-[var(--color-text-tertiary)]">
                             —

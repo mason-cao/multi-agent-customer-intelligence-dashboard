@@ -4,9 +4,22 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.agents.auditing.definitions import (
-    PER_CUSTOMER_TABLES, SENTIMENT_SOURCE_TABLES, STATIC_TABLE_MINIMUMS, VALID_SUMMARY_TYPES,
+    ACTIVE_CUSTOMER_TABLES,
+    PER_CUSTOMER_TABLES,
+    SENTIMENT_SOURCE_TABLES,
+    STATIC_TABLE_MINIMUMS,
+    VALID_SUMMARY_TYPES,
 )
 from app.agents.auditing.results import _make_result, unavailable_result
+
+
+def _active_customer_count(connection) -> int | None:
+    try:
+        return connection.execute(text(
+            "SELECT COUNT(*) FROM customers WHERE is_churned = 0"
+        )).scalar_one()
+    except SQLAlchemyError:
+        return None
 
 
 def _check_completeness(engine, now: str) -> list[dict]:
@@ -23,10 +36,19 @@ def _check_completeness(engine, now: str) -> list[dict]:
                 results.append(unavailable_result("completeness", f"table_{table}_exists", now))
 
         customer_count = counts["customers"] or 0
+        active_count = _active_customer_count(connection)
+        # The customers each derived table should describe (None: unknown).
+        population = {
+            table: active_count if table in ACTIVE_CUSTOMER_TABLES else customer_count
+            for table in PER_CUSTOMER_TABLES
+        }
         source_count = sum(counts[source] or 0 for source in SENTIMENT_SOURCE_TABLES)
         minimums = {
             "customers": 1,
-            **dict.fromkeys(PER_CUSTOMER_TABLES, max(1, int(customer_count * 0.9))),
+            **{
+                table: max(1, int((population[table] or 0) * 0.9))
+                for table in PER_CUSTOMER_TABLES
+            },
             "sentiment_results": max(1, int(source_count * 0.9)),
             **STATIC_TABLE_MINIMUMS,
         }
@@ -44,21 +66,28 @@ def _check_completeness(engine, now: str) -> list[dict]:
             ))
 
         for table in PER_CUSTOMER_TABLES:
+            expected = population[table]
             if counts[table] is None or not customer_count:
                 continue
+            if expected is None:
+                results.append(unavailable_result("completeness", f"{table}_cover_customers", now))
+                continue
+            active_only = table in ACTIVE_CUSTOMER_TABLES
             try:
                 # Duplicate or orphan IDs must not hide missing customers.
                 covered = connection.execute(text(
                     f"SELECT COUNT(DISTINCT c.customer_id) FROM customers c "
                     f"JOIN {table} derived ON c.customer_id = derived.customer_id"
+                    + (" WHERE c.is_churned = 0" if active_only else "")
                 )).scalar_one()
-                passed = covered >= customer_count * 0.95
+                passed = covered >= expected * 0.95
+                scope = "active customers" if active_only else "customers"
                 results.append(_make_result(
                     check_category="completeness", check_name=f"{table}_cover_customers",
                     severity="info" if passed else "warning", passed=passed,
-                    audit_message=f"{table} covers {covered}/{customer_count} customers",
-                    now=now, entity_id=table, expected_value=str(customer_count),
-                    actual_value=str(covered), affected_rows=customer_count - covered,
+                    audit_message=f"{table} covers {covered}/{expected} {scope}",
+                    now=now, entity_id=table, expected_value=str(expected),
+                    actual_value=str(covered), affected_rows=expected - covered,
                 ))
             except SQLAlchemyError:
                 results.append(unavailable_result("completeness", f"{table}_cover_customers", now))

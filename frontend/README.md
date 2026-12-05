@@ -11,7 +11,8 @@ Owner access is set up from the Workspaces screen by default. Use **Start Demo
 Workspace** to explore without owner access, or **Owner Mode** to create or
 enter the owner passcode.
 
-`VITE_ADMIN_API_TOKEN` is optional. Use it only for trusted admin-only frontend
-deployments where the backend also has the same `ADMIN_API_TOKEN` configured.
+The owner passcode is entered in the browser and kept in local storage. It is
+never read from build-time environment variables, which would publish it in
+the JavaScript bundle.
 
 The frontend sends admin and workspace credentials through `src/api/client.ts`.

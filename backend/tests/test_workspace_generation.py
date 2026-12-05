@@ -255,3 +255,57 @@ def test_thread_start_failure_releases_slot_and_marks_workspace_failed(monkeypat
     assert result.status == generator.GenerationStartStatus.START_FAILED
     assert generator.active_generation_count() == 0
     assert get_workspace(workspace.id).status == "failed"
+
+
+def _fail_during_data_stage(error: Exception):
+    def fake_generate_dataset(target_engine, on_stage, **_kwargs):
+        on_stage(1, "customers")
+        raise error
+
+    return fake_generate_dataset
+
+
+def test_unexpected_generation_error_text_stays_out_of_workspace_record(monkeypatch):
+    import app.services.data_generation.dataset as dataset
+    from app.schemas.workspace import WorkspaceResponse
+    from app.services import workspace_generator as generator
+    from app.services.workspace_manager import create_workspace, get_workspace
+
+    workspace = create_workspace("Leaky Failure", "velocity_saas")
+    monkeypatch.setattr(dataset, "generate_dataset", _fail_during_data_stage(
+        sqlite3.OperationalError("unable to open database file /app/data/workspaces/secret.db"),
+    ))
+
+    generator._run_generation(workspace.id)
+
+    failed = get_workspace(workspace.id)
+    assert failed.status == "failed"
+    assert "OperationalError" in failed.error_message
+    assert "/app/data" not in failed.error_message
+    assert WorkspaceResponse.model_validate(failed).user_message == (
+        "Something went wrong while generating company data. You can try again."
+    )
+
+
+def test_critical_agent_failure_message_is_kept_for_the_owner(monkeypatch):
+    import app.services.data_generation.dataset as dataset
+    from app.db.database import Base
+    from app.services import workspace_generator as generator
+    from app.services.pipeline import PIPELINE, AgentOutcome
+    from app.services.workspace_manager import create_workspace, get_workspace
+
+    workspace = create_workspace("Fatal Agent", "velocity_saas")
+    monkeypatch.setattr(
+        dataset, "generate_dataset",
+        lambda target_engine, **_kwargs: Base.metadata.create_all(target_engine),
+    )
+    churn = next(spec for spec in PIPELINE if spec.label == "ChurnAgent")
+    monkeypatch.setattr(generator, "execute_pipeline", lambda *_args, **_kwargs: iter([
+        AgentOutcome(churn, {}, 0.0, "fatal", "ChurnAgent failed and is required for the dashboard"),
+    ]))
+
+    generator._run_generation(workspace.id)
+
+    assert "ChurnAgent failed and is required for the dashboard" in (
+        get_workspace(workspace.id).error_message
+    )

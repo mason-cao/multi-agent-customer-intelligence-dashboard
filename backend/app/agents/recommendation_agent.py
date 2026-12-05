@@ -1,4 +1,4 @@
-"""RecommendationAgent: one next-best action per customer from a rule cascade.
+"""RecommendationAgent: one next-best action per active customer from a rule cascade.
 
 Combines the upstream agents' signals (features, segment, churn risk,
 sentiment) with subscription data. Rules live in recommendation/rules.py.
@@ -142,13 +142,19 @@ class RecommendationAgent(BaseAgent):
         return (len(errors) == 0, errors)
 
     def _load_and_merge(self, conn) -> pd.DataFrame:
-        """Load all signal tables and merge into one row per customer."""
+        """Load all signal tables and merge into one row per active customer.
+
+        Customers who already churned get no next-best action: retention
+        advice for an account that has left is noise in every action queue.
+        """
         features = pd.read_sql(
             text(
-                "SELECT customer_id, total_revenue, order_count, "
-                "days_since_last_order, engagement_score, "
-                "support_ticket_count_30d, tenure_days "
-                "FROM customer_features"
+                "SELECT cf.customer_id, cf.total_revenue, cf.order_count, "
+                "cf.days_since_last_order, cf.engagement_score, "
+                "cf.support_ticket_count_30d, cf.tenure_days "
+                "FROM customer_features cf "
+                "JOIN customers c ON c.customer_id = cf.customer_id "
+                "WHERE c.is_churned = 0"
             ),
             conn,
         )

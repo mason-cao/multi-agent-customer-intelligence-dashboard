@@ -60,6 +60,8 @@ def _top_risk_engine():
                 "('CUST-002', 'Loyal')"
             )
         )
+        # The real customers table always carries the churn flag.
+        conn.execute(text("ALTER TABLE customers ADD COLUMN is_churned INTEGER NOT NULL DEFAULT 0"))
     return engine
 
 

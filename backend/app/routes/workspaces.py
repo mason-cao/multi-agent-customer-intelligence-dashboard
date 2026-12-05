@@ -284,13 +284,17 @@ def remove_workspace(
     _: None = Depends(require_admin_token),
 ):
     """Delete a workspace and its database file."""
-    ws = get_workspace(workspace_id)
-    if not ws:
-        raise HTTPException(status_code=404, detail=WORKSPACE_NOT_FOUND)
-    if ws.status == "generating":
-        raise HTTPException(
-            status_code=409,
-            detail="This workspace can't be deleted while it's being set up.",
-        )
-    if not delete_workspace(workspace_id):
-        raise HTTPException(status_code=404, detail=WORKSPACE_NOT_FOUND)
+    # Holding the start guard keeps a generation from starting mid-delete. A
+    # timed-out record can read 'failed' while its worker still writes, and
+    # deleting under that worker would leave an orphaned database file.
+    with workspace_generator.generation_start_guard() as active_workspace_ids:
+        ws = get_workspace(workspace_id)
+        if not ws:
+            raise HTTPException(status_code=404, detail=WORKSPACE_NOT_FOUND)
+        if ws.status == "generating" or workspace_id in active_workspace_ids:
+            raise HTTPException(
+                status_code=409,
+                detail="This workspace can't be deleted while it's being set up.",
+            )
+        if not delete_workspace(workspace_id):
+            raise HTTPException(status_code=404, detail=WORKSPACE_NOT_FOUND)

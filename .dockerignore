@@ -10,6 +10,5 @@ __pycache__/
 .env
 .env.*
 docs/
-.claude/
 .pytest_cache/
 backend/tests/

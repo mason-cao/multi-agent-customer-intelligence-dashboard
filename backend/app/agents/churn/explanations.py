@@ -73,7 +73,7 @@ def _fmt_factor(f: Dict[str, Any]) -> str:
         val_str = "off" if value == 0 else "on"
     elif "revenue" in name_lower or "mrr" in name_lower or "value" in name_lower:
         val_str = f"${value:,.0f}"
-    elif "days" in name_lower or "recency" in name_lower or "renewal" in name_lower:
+    elif "days" in name_lower or "recency" in name_lower or "tenure" in name_lower:
         val_str = f"{int(value)}d"
     elif "score" in name_lower or "probability" in name_lower:
         val_str = f"{value:.2f}"

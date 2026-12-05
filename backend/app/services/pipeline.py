@@ -34,6 +34,8 @@ PIPELINE = (
     AgentSpec("QueryAgent", "app.agents.query_agent", "QueryAgent", False, 14),
 )
 TOTAL_STAGES = max(spec.stage_index for spec in PIPELINE)
+# Stages before this one generate source data; the agents start here.
+FIRST_AGENT_STAGE = min(spec.stage_index for spec in PIPELINE)
 
 
 def classify_agent_outcome(

@@ -9,6 +9,9 @@ AUDIT_VERSION = "rules-v1"
 PER_CUSTOMER_TABLES = (
     "customer_features", "customer_segments", "churn_predictions", "recommendations",
 )
+# Churn scores and next-best actions exist only for customers who have not
+# churned, so their coverage is measured against active customers.
+ACTIVE_CUSTOMER_TABLES = frozenset({"churn_predictions", "recommendations"})
 SENTIMENT_SOURCE_TABLES = ("feedback", "support_tickets")
 STATIC_TABLE_MINIMUMS = {"executive_summaries": len(SECTIONS), "agent_runs": 1}
 VALID_RISK_TIERS = {tier for _, tier in TIER_PERCENTILE_BREAKS}

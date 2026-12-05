@@ -361,19 +361,19 @@ def validate_workspace_access_token(workspace_id: str, access_token: str) -> boo
 def prepare_for_regeneration(workspace_id: str) -> bool:
     """Reset a workspace for regeneration by deleting its stale database.
 
-    Returns False if the workspace doesn't exist.
+    Returns False if the workspace doesn't exist. The status flips first so
+    dashboard requests get "still being set up" instead of a missing database.
     """
-    if not get_workspace(workspace_id):
-        return False
-
-    _remove_workspace_database(workspace_id)
-    update_workspace_status(
+    if not update_workspace_status(
         workspace_id,
         status="generating",
         current_stage=INITIAL_STAGE,
         stage_index=0,
         total_stages=TOTAL_STAGES,
-    )
+    ):
+        return False
+
+    _remove_workspace_database(workspace_id)
     return True
 
 
