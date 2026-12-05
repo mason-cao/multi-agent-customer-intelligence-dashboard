@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import math
 import secrets
 
 from fastapi import HTTPException, Request
@@ -48,8 +49,9 @@ def require_admin_token(request: Request) -> None:
         return
 
     from app.services.owner_access import (
+        Outcome,
+        check_owner_passcode,
         owner_passcode_configured,
-        owner_passcode_matches,
     )
 
     if not owner_passcode_configured():
@@ -59,5 +61,23 @@ def require_admin_token(request: Request) -> None:
         )
     if not supplied_token:
         raise HTTPException(status_code=401, detail="Owner passcode required")
-    if not owner_passcode_matches(supplied_token):
+    # The deployment token above is not throttled: it is a long random secret
+    # and checking it is cheap. A chosen passcode is neither.
+    verdict = check_owner_passcode(supplied_token)
+    if verdict.outcome is Outcome.THROTTLED:
+        raise too_many_attempts("owner passcode", verdict.retry_after)
+    if verdict.outcome is not Outcome.MATCH:
         raise HTTPException(status_code=403, detail="Invalid owner passcode")
+
+
+def too_many_attempts(credential: str, retry_after: int) -> HTTPException:
+    """429 for a credential whose wrong guesses hit the limit."""
+    minutes = max(1, math.ceil(retry_after / 60))
+    return HTTPException(
+        status_code=429,
+        detail=(
+            f"Too many incorrect {credential} attempts. "
+            f"Try again in {minutes} minute{'' if minutes == 1 else 's'}."
+        ),
+        headers={"Retry-After": str(retry_after)},
+    )

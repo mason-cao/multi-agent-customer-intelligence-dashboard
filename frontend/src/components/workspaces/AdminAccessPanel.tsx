@@ -7,6 +7,8 @@ export default function AdminAccessPanel({
   mode,
   token,
   onChangeToken,
+  setupCode,
+  onChangeSetupCode,
   onSubmit,
   onClear,
   onStartSynthetic,
@@ -20,6 +22,8 @@ export default function AdminAccessPanel({
   mode: 'deployment_token' | 'owner_passcode' | 'setup_required' | null;
   token: string;
   onChangeToken: (token: string) => void;
+  setupCode: string;
+  onChangeSetupCode: (code: string) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onClear: () => void;
   onStartSynthetic: () => void;
@@ -100,6 +104,31 @@ export default function AdminAccessPanel({
           </p>
         </div>
 
+        {setupRequired && (
+          <div>
+            <label
+              htmlFor="workspace-setup-code"
+              className="block text-xs font-semibold uppercase tracking-wide text-[rgba(255,255,255,0.48)]"
+            >
+              Setup code
+            </label>
+            <input
+              id="workspace-setup-code"
+              type="text"
+              value={setupCode}
+              onChange={(event) => onChangeSetupCode(event.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="XXXX-XXXX-XXXX"
+              className="glass-input mt-2 w-full px-4 py-2.5 font-mono text-sm uppercase tracking-wider disabled:opacity-50"
+            />
+            <p className="mt-2 text-xs leading-5 text-[rgba(255,255,255,0.40)]">
+              Printed in the server log while owner access is not set up, so
+              only someone who can read the deployment&apos;s logs can claim it.
+            </p>
+          </div>
+        )}
+
         <div>
           <label
             htmlFor="workspace-admin-token"
@@ -121,7 +150,7 @@ export default function AdminAccessPanel({
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="submit"
-            disabled={!token.trim() || isSavingOwnerAccess}
+            disabled={!token.trim() || (setupRequired && !setupCode.trim()) || isSavingOwnerAccess}
             className="btn-primary disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none disabled:hover:translate-y-0"
           >
             {isSavingOwnerAccess ? (

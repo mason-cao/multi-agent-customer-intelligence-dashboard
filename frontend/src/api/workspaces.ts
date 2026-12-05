@@ -9,6 +9,7 @@ import type {
   OwnerAccessStatus,
   Scenario,
   CreateWorkspaceInput,
+  CreateOwnerAccessInput,
 } from '../types/workspace';
 
 
@@ -62,8 +63,9 @@ export function useOwnerAccessStatus() {
 
 export function useCreateOwnerAccess() {
   const queryClient = useQueryClient();
-  return useMutation<OwnerAccessStatus, Error, string>({
-    mutationFn: (passcode) => api.post('/workspaces/owner-access', { passcode }),
+  return useMutation<OwnerAccessStatus, Error, CreateOwnerAccessInput>({
+    mutationFn: ({ passcode, setupCode }) =>
+      api.post('/workspaces/owner-access', { passcode, setup_code: setupCode }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['workspaces', 'owner-access'] });
     },

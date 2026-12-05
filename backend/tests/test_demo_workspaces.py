@@ -20,6 +20,8 @@ from app.services.workspace_manager import (
 def demo_settings(monkeypatch):
     monkeypatch.setattr(settings, "public_synthetic_access", True)
     monkeypatch.setattr(settings, "max_demo_workspaces", 25)
+    # Reclamation-order tests use demos created moments ago.
+    monkeypatch.setattr(settings, "demo_min_age_minutes", 0)
     monkeypatch.setattr(generator, "_run_generation", lambda _workspace_id: None)
 
 
@@ -207,3 +209,34 @@ async def test_demo_start_failure_does_not_leave_a_record(client, monkeypatch):
 
     assert response.status_code == 500
     assert list_all_workspace_records() == []
+
+
+@pytest.mark.asyncio
+async def test_recent_demo_is_not_reclaimed_for_a_new_visitor(client, monkeypatch):
+    """Requesting demos in a loop used to evict every other visitor's demo."""
+    monkeypatch.setattr(settings, "demo_min_age_minutes", 120)
+    monkeypatch.setattr(settings, "max_demo_workspaces", 1)
+    visitor = saved_workspace("Another visitor's demo")
+
+    response = await client.post("/api/workspaces/synthetic")
+
+    assert response.status_code == 429
+    assert get_workspace(visitor.id) is not None
+
+
+@pytest.mark.asyncio
+async def test_demo_starts_are_capped_per_hour(client, monkeypatch):
+    from app.security.rate_limit import SlidingWindow
+    from app.services import workspace_manager
+
+    monkeypatch.setattr(workspace_manager, "_demo_starts", SlidingWindow(2, 3600))
+    monkeypatch.setattr(settings, "max_concurrent_generations", 10)
+
+    first = await client.post("/api/workspaces/synthetic")
+    second = await client.post("/api/workspaces/synthetic")
+    third = await client.post("/api/workspaces/synthetic")
+
+    assert (first.status_code, second.status_code) == (201, 201)
+    assert third.status_code == 429
+    assert int(third.headers["Retry-After"]) > 0
+    assert len(list_all_workspace_records()) == 2

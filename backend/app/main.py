@@ -16,6 +16,8 @@ from app.routes.recommendations import router as recommendations_router
 from app.routes.segments import router as segments_router
 from app.routes.sentiment import router as sentiment_router
 from app.routes.workspaces import router as workspaces_router
+from app.config import get_admin_api_token
+from app.services.owner_access import owner_passcode_configured, owner_setup_code
 from app.services.workspace_manager import (
     init_metadata_db,
     mark_pruned_workspaces_failed,
@@ -67,6 +69,10 @@ async def lifespan(app: FastAPI):
         )
 
     init_metadata_db()
+    # Until owner access exists, print the one-time setup code for the
+    # operator; claiming owner access requires it.
+    if not get_admin_api_token() and not owner_passcode_configured():
+        owner_setup_code()
     marked_pruned = mark_pruned_workspaces_failed(pruned_workspace_ids)
     if marked_pruned:
         logger.warning("marked_pruned_workspaces_failed", count=marked_pruned)

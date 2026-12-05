@@ -13,6 +13,9 @@ export function getAdminAccessMessage(error: unknown): string | null {
   if (status === 503) {
     return 'Owner access has not been set up yet.';
   }
+  if (status === 429) {
+    return detail ?? 'Too many incorrect passcode attempts. Try again later.';
+  }
   return detail;
 }
 

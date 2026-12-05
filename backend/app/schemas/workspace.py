@@ -47,6 +47,8 @@ class WorkspaceCreate(BaseModel):
 
 class OwnerAccessCreate(BaseModel):
     passcode: str = Field(min_length=8, max_length=128)
+    # One-time code written to the server log while owner access is unset.
+    setup_code: str = Field(min_length=1, max_length=64)
 
     @field_validator("passcode")
     @classmethod

@@ -17,6 +17,14 @@ class Settings(BaseSettings):
     max_concurrent_generations: int = 1
     public_synthetic_access: bool = True
     min_data_volume_free_bytes: int = 64 * 1024 * 1024
+    # Distinct wrong owner passcodes (and, separately, setup codes) accepted
+    # per window before further unproven guesses are refused.
+    owner_auth_max_guesses: int = 10
+    owner_auth_window_seconds: int = 900
+    # Public demo starts per hour across all visitors; 0 disables the cap.
+    max_demo_starts_per_hour: int = 20
+    # A demo this young is never reclaimed to make room for another.
+    demo_min_age_minutes: int = 120
 
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8"}
 

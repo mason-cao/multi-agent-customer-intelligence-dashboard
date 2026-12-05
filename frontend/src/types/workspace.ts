@@ -60,3 +60,9 @@ export interface OwnerAccessStatus {
   setup_required: boolean;
   owner_access_enabled: boolean;
 }
+
+export interface CreateOwnerAccessInput {
+  passcode: string;
+  /** One-time code from the server log, required for first-run setup. */
+  setupCode: string;
+}

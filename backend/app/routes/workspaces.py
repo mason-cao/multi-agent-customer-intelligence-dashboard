@@ -1,5 +1,7 @@
 """Workspace management API routes."""
 
+import math
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.config import get_admin_api_token, settings
@@ -18,9 +20,12 @@ from app.security.auth import (
     WORKSPACE_ID_HEADER,
     WORKSPACE_TOKEN_HEADER,
     require_admin_token,
+    too_many_attempts,
 )
 from app.services import workspace_generator
 from app.services.owner_access import (
+    Outcome,
+    check_setup_code,
     create_owner_passcode,
     owner_passcode_configured,
 )
@@ -30,11 +35,13 @@ from app.services.workspace_manager import (
     DEMO_WORKSPACE_SOURCE,
     create_workspace,
     delete_workspace,
+    demo_start_retry_after,
     get_workspace,
     list_workspaces,
     make_room_for_demo_workspace,
     mark_pruned_workspaces_failed,
     prune_workspace_data_for_free_space,
+    record_demo_start,
     rotate_workspace_access_token,
     validate_workspace_access_token,
 )
@@ -154,6 +161,17 @@ def create_public_synthetic_workspace():
                 status_code=429,
                 detail="Generation capacity reached. Try again later.",
             )
+        wait = demo_start_retry_after()
+        if wait:
+            minutes = max(1, math.ceil(wait / 60))
+            raise HTTPException(
+                status_code=429,
+                detail=(
+                    "Demo workspaces are in high demand. "
+                    f"Try again in {minutes} minute{'' if minutes == 1 else 's'}."
+                ),
+                headers={"Retry-After": str(wait)},
+            )
         recover_data_volume_space()
         if not make_room_for_demo_workspace(active_workspace_ids):
             raise HTTPException(
@@ -168,7 +186,9 @@ def create_public_synthetic_workspace():
         )
 
         result = workspace_generator.start_generation(ws.id)
-        if result.status != GenerationStartStatus.STARTED:
+        if result.status == GenerationStartStatus.STARTED:
+            record_demo_start()
+        else:
             delete_workspace(ws.id)
             if result.status == GenerationStartStatus.CAPACITY_REACHED:
                 raise HTTPException(status_code=429, detail=result.detail)
@@ -197,7 +217,11 @@ def get_owner_access_status():
 @router.post("/owner-access", response_model=OwnerAccessStatusResponse, status_code=201)
 @handle_errors("create_owner_access")
 def create_owner_access(body: OwnerAccessCreate):
-    """Create first-run owner access when no deployment token is configured."""
+    """Create first-run owner access when no deployment token is configured.
+
+    Requires the one-time setup code from the server log, so reaching a fresh
+    deployment first is not enough to claim it.
+    """
     if get_admin_api_token():
         raise HTTPException(
             status_code=409,
@@ -208,6 +232,12 @@ def create_owner_access(body: OwnerAccessCreate):
             status_code=409,
             detail="Owner access is already set up.",
         )
+
+    verdict = check_setup_code(body.setup_code)
+    if verdict.outcome is Outcome.THROTTLED:
+        raise too_many_attempts("setup code", verdict.retry_after)
+    if verdict.outcome is not Outcome.MATCH:
+        raise HTTPException(status_code=403, detail="Invalid setup code")
 
     create_owner_passcode(body.passcode)
     return get_owner_access_status_response()

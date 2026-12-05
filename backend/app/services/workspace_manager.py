@@ -8,7 +8,7 @@ pipeline execution are handled separately by workspace_generator.py.
 import json
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from shutil import disk_usage
 from typing import Optional
@@ -32,6 +32,7 @@ from app.security.auth import (
     hash_workspace_token,
     workspace_token_matches,
 )
+from app.security.rate_limit import SlidingWindow
 from app.services.pipeline import TOTAL_STAGES
 from app.services.scenarios import SCENARIOS, generate_random_scenario
 from app.utils.error_handling import is_storage_full_error
@@ -42,6 +43,10 @@ OWNER_WORKSPACE_SOURCE = "owner"
 DEMO_WORKSPACE_SOURCE = "demo"
 
 INITIAL_STAGE = "Initializing workspace"
+
+# Public demo starts across every visitor in the last hour. Each start is a
+# full generation, so an uncapped loop of requests would keep the CPU busy.
+_demo_starts = SlidingWindow(settings.max_demo_starts_per_hour, 3600)
 
 # Fallbacks for a custom scenario that leaves a field unset.
 CUSTOM_SCENARIO_DEFAULTS = {
@@ -221,12 +226,33 @@ def list_all_workspace_records() -> list[Workspace]:
         return db.query(Workspace).order_by(Workspace.created_at.desc()).all()
 
 
+def demo_start_retry_after() -> int | None:
+    """Seconds until another public demo may start, or None if one may now."""
+    return _demo_starts.retry_after()
+
+
+def record_demo_start() -> None:
+    _demo_starts.add()
+
+
+def reset_demo_starts() -> None:
+    """Forget recorded demo starts. Used by tests."""
+    _demo_starts.reset()
+
+
+def _as_utc(moment: datetime) -> datetime:
+    """SQLite returns naive datetimes; they are stored as UTC."""
+    return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment
+
+
 def make_room_for_demo_workspace(protected_workspace_ids: frozenset[str]) -> bool:
     """Reclaim finished demos when their independent pool is full.
 
     Call while holding the generation start guard so another request cannot
     fill the slot or regenerate a candidate before its database is removed.
     Owner and unclassified legacy records never count against this pool.
+    Demos younger than demo_min_age_minutes are kept, so a burst of new
+    requests cannot evict a visitor who is still exploring theirs.
     """
     if settings.max_demo_workspaces <= 0:
         return False
@@ -240,9 +266,12 @@ def make_room_for_demo_workspace(protected_workspace_ids: frozenset[str]) -> boo
         )
 
     slots_needed = max(0, len(demos) - settings.max_demo_workspaces + 1)
+    old_enough = datetime.now(timezone.utc) - timedelta(minutes=settings.demo_min_age_minutes)
     candidates = [
         ws for ws in demos
-        if ws.status in ("failed", "ready") and ws.id not in protected_workspace_ids
+        if ws.status in ("failed", "ready")
+        and ws.id not in protected_workspace_ids
+        and _as_utc(ws.created_at) <= old_enough
     ]
     # The query supplies age order; stable sorting prefers failed demos.
     candidates.sort(key=lambda ws: ws.status != "failed")

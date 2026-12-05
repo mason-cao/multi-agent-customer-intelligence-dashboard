@@ -30,6 +30,7 @@ export function useWorkspaceHub() {
   const [adminTokenInput, setAdminTokenInput] = useState(() => {
     return localStorage.getItem(ADMIN_TOKEN_STORAGE_KEY) ?? '';
   });
+  const [setupCodeInput, setSetupCodeInput] = useState('');
 
   const [customCount, setCustomCount] = useState(2000);
   const [customChurn, setCustomChurn] = useState(0.14);
@@ -222,7 +223,10 @@ export function useWorkspaceHub() {
     if (!token) return;
     try {
       if (ownerSetupRequired) {
-        await createOwnerAccessMutation.mutateAsync(token);
+        const setupCode = setupCodeInput.trim();
+        if (!setupCode) return;
+        await createOwnerAccessMutation.mutateAsync({ passcode: token, setupCode });
+        setSetupCodeInput('');
       }
       localStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, token);
       void refetchWorkspaces();
@@ -262,7 +266,8 @@ export function useWorkspaceHub() {
     adminProps: {
       message: adminAccessMessage ?? '', setupRequired: !!ownerSetupRequired,
       mode: ownerAccessStatus?.mode ?? null, token: adminTokenInput,
-      onChangeToken: setAdminTokenInput, onSubmit: handleOwnerAccessSubmit,
+      onChangeToken: setAdminTokenInput, setupCode: setupCodeInput,
+      onChangeSetupCode: setSetupCodeInput, onSubmit: handleOwnerAccessSubmit,
       onClear: handleClearOwnerAccess, onStartSynthetic: handleStartSynthetic,
       isSavingOwnerAccess: createOwnerAccessMutation.isPending,
       isStartingSynthetic: syntheticMutation.isPending,
