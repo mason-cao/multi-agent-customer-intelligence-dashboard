@@ -1,8 +1,6 @@
 # Nova Core
 
-**Workspace-Based Customer Intelligence Platform**
-
-Nova Core is a full-stack customer intelligence application for creating isolated company workspaces, generating realistic customer datasets, and exploring computed insights through an executive dashboard. The system turns customer profiles, behavior, revenue, support, sentiment, churn risk, recommendations, audit checks, and natural language queries into a single operating view. Originally designed as a Capstone Project.
+Nova Core is a customer intelligence app. You create a workspace, fill it with a generated company or your own CSV exports, and eight agents work out each customer's features, segment, sentiment, 30-day churn risk, and next best action. The dashboard shows the results and the reasoning behind each one. It started as a capstone project.
 
 [Live Application](https://nova-core-systems.vercel.app)
 
@@ -10,13 +8,13 @@ Nova Core is a full-stack customer intelligence application for creating isolate
 
 ## What It Does
 
-1. Create a workspace for a company scenario or custom configuration.
-2. Generate realistic synthetic customer, subscription, order, event, support, feedback, and campaign data.
-3. Run an eight-stage intelligence pipeline over the workspace database.
-4. Review computed KPIs, segments, churn risk, recommendations, audit results, and query answers.
-5. Rotate workspace access tokens or delete isolated workspaces when they are no longer needed.
+1. Create a workspace from a company scenario, a custom configuration, or your own CSV files.
+2. For generated workspaces, synthetic customers, subscriptions, orders, product events, support tickets, and feedback are created with realistic correlations.
+3. Eight agents run over the workspace database in order.
+4. Review KPIs, segments, churn risk, recommendations, audit results, and answers to plain-language questions, and export the churn and recommendation tables as CSV.
+5. Rotate workspace access tokens or delete workspaces you no longer need.
 
-The synthetic data source is intentional: teams can evaluate workflows without importing customer data. The architecture is designed so generated data can later be replaced by CSV uploads, CRM connectors, or warehouse ingestion while preserving the same pipeline and dashboard surfaces.
+Generated data lets anyone try the whole pipeline without handing over customer data. For real customers, export CSVs from your own systems and import them (see [Importing Your Own Data](#importing-your-own-data)); the agents and dashboard work the same way on both. There are no live connections to a CRM or data warehouse.
 
 ---
 
@@ -25,10 +23,10 @@ The synthetic data source is intentional: teams can evaluate workflows without i
 | Area | Capability |
 | ---- | ---------- |
 | Workspaces | Isolated per-workspace SQLite databases, metadata tracking, token-gated access, regeneration, deletion |
-| Data generation | Correlated customer, subscription, order, event, ticket, feedback, and campaign records |
+| Data | Generated companies with correlated records, or validated CSV imports |
 | Intelligence pipeline | Behavior features, segmentation, sentiment scoring, churn prediction, recommendations, narrative summaries, audit checks, query indexing |
 | Dashboard | Executive overview, Customer 360, segments, churn and retention, sentiment and support, recommendations, audit, Ask Anything |
-| Explainability | SHAP churn attributions, segmentation reasons, audit checks, run history, source-table metadata |
+| Explainability | Per-customer churn factors, a model card with out-of-fold ROC-AUC, segmentation reasons, audit checks, run history, the query template behind each answer |
 | Security | Owner access for workspace management, per-workspace access tokens for dashboard data, explicit CORS, hardened headers, safe query templates |
 | Operations | Workspace quota, single-generation concurrency guard, startup reconciliation for interrupted runs, structured production logging |
 
@@ -102,8 +100,16 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the detailed topology, data model, pi
 cd backend
 python3.11 -m venv .venv
 source .venv/bin/activate
-pip install -e ".[dev]"
+pip install --require-hashes -r requirements-dev.lock
+pip install --no-deps -e .
 uvicorn app.main:app --reload --port 8000
+```
+
+`requirements.lock` (runtime, used by the Docker image) and `requirements-dev.lock` (runtime plus test tools, used by CI) pin every package with hashes. After changing dependencies in `pyproject.toml`, regenerate both with [uv](https://docs.astral.sh/uv/):
+
+```bash
+uv pip compile pyproject.toml --universal --python-version 3.11 --generate-hashes -o requirements.lock
+uv pip compile pyproject.toml --extra dev --universal --python-version 3.11 --generate-hashes -o requirements-dev.lock
 ```
 
 ### Frontend
@@ -136,6 +142,19 @@ Wrong owner passcodes are throttled: after `OWNER_AUTH_MAX_GUESSES` (default `10
 
 Use **Log out** to clear the saved owner passcode and active workspace from the current browser. Logging out does not delete workspaces; enter the owner passcode again to return to Owner Mode later.
 
+### Importing Your Own Data
+
+Owner Mode can build a workspace from CSV files instead of generated data: choose **Import Your Data** when creating a workspace. Upload one file per table. Only `customers.csv` is required; `subscriptions.csv`, `orders.csv`, `behavior_events.csv`, `support_tickets.csv`, and `feedback.csv` each add signals the agents use, and the import says what is missing when one is skipped. The form lists every column, and `GET /api/workspaces/import/spec` returns the same list.
+
+- `customers.csv` needs `customer_id`, `name`, `signup_date`, and `is_churned`, plus `churned_date` for churned customers. The churn model needs at least two churned and two active customers.
+- Dates can be in any common format; they are stored as ISO dates and timestamps. Other tables link to customers through `customer_id`.
+- Every file is checked before anything is saved, and all problems are reported at once with their CSV line numbers.
+- Imports are limited to 10,000 customers and `MAX_IMPORT_MEGABYTES` (default `50`) across all files.
+- Features are measured as of the day after the latest date in the upload, not the synthetic window's end.
+- Regenerating an imported workspace reruns the agents on the same data. Storage pruning never deletes imported data, because there is no seed to rebuild it from.
+
+Imported data is stored unencrypted in the workspace's SQLite file on the server volume. The owner and anyone holding the workspace's access token can read it. If an LLM provider key is configured, Ask Anything questions the keyword matcher cannot place are sent to that provider; the question text is sent, not the data.
+
 For advanced private deployments, a site owner can preconfigure owner access instead:
 
 1. Generate a strong random value:
@@ -165,6 +184,7 @@ For advanced private deployments, a site owner can preconfigure owner access ins
 | `DEMO_MIN_AGE_MINUTES` | Backend | No | Minimum age before a demo can be reclaimed for a new one, default `120` |
 | `OWNER_AUTH_MAX_GUESSES` | Backend | No | Distinct wrong owner passcodes (or setup codes) allowed per window, default `10` |
 | `OWNER_AUTH_WINDOW_SECONDS` | Backend | No | Window for the wrong-guess limit, default `900` |
+| `MAX_IMPORT_MEGABYTES` | Backend | No | Largest CSV import accepted, all files together, default `50` |
 | `ANTHROPIC_API_KEY` | Backend | No | Optional provider key for query routing |
 | `OPENAI_API_KEY` | Backend | No | Optional provider key for query routing |
 
@@ -189,12 +209,7 @@ npm run build
 npm audit --json
 ```
 
-Verification checks:
-
-- Backend test suite passes.
-- Frontend lint and production build pass.
-- npm audit reports zero vulnerabilities.
-- Run browser checks on desktop and mobile when a browser is connected.
+GitHub Actions (`.github/workflows/ci.yml`) runs the backend tests on the locked dependencies, the frontend lint, build, and tests, and a Docker build on every push to `main` and every pull request.
 
 ---
 
@@ -204,7 +219,7 @@ The current deployment uses:
 
 | Service | Platform | Role |
 | ------- | -------- | ---- |
-| Backend | Railway | FastAPI container with persistent volume at `/app/data` |
+| Backend | Railway | FastAPI container with persistent volume at `/app/data`, running as an unprivileged user |
 | Frontend | Vercel | Static React build with `/api/*` rewrites |
 
 Production checklist:
@@ -212,7 +227,7 @@ Production checklist:
 - Decide whether owner access should use first-run setup (with the setup code from the deploy log) or a preconfigured `ADMIN_API_TOKEN`.
 - Set `PUBLIC_SYNTHETIC_ACCESS=false` when public visitors should not be able to start demo workspaces.
 - Set `CORS_ORIGINS` to the exact frontend origin.
-- Keep the Railway data volume mounted and backed up.
+- Keep the Railway data volume mounted and backed up. The container starts as root only long enough to give the volume to its `app` user, then runs the API as that user.
 - `MIN_DATA_VOLUME_FREE_BYTES` defaults to `67108864` (64 MiB); set it lower or to `0` to disable startup pruning of oldest workspace database files.
 - Keep Vercel security headers in `frontend/vercel.json` aligned with backend API origin.
 - Rotate workspace tokens when access should be revoked.

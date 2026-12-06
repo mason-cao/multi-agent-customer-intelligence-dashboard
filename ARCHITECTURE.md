@@ -47,7 +47,7 @@ Vercel serves the static React frontend and proxies all `/api/*` requests to the
 
 ## Request Lifecycle
 
-Dashboard API requests include both `X-Workspace-ID` and `X-Workspace-Token` headers, set by the frontend fetch client using credentials captured for the request. Workspace management requests include `X-Admin-Token`, which can be either a deployment-level `ADMIN_API_TOKEN` or a first-run owner passcode stored as a protected hash in the metadata database. The public demo workspace starter uses a dedicated bounded route and can be disabled with `PUBLIC_SYNTHETIC_ACCESS=false`. The backend validates tokens before routing protected requests to the correct per-workspace SQLite database.
+Dashboard API requests send `X-Workspace-ID` plus either that workspace's `X-Workspace-Token` or the owner's `X-Admin-Token`; the owner can read every workspace, so opening one never rotates its token. Workspace management requests include `X-Admin-Token`, which can be either a deployment-level `ADMIN_API_TOKEN` or a first-run owner passcode stored as a protected hash in the metadata database. The public demo workspace starter uses a dedicated bounded route and can be disabled with `PUBLIC_SYNTHETIC_ACCESS=false`. The backend validates tokens before routing protected requests to the correct per-workspace SQLite database.
 
 ```
 Frontend                        Backend                          Database
@@ -92,7 +92,7 @@ Two independent database layers serve different purposes:
 **2. Per-Workspace Databases** (`data/workspaces/{id}.db`)
 - One SQLite file per workspace, created during generation
 - Contains 16 tables: 7 source data + 9 agent output tables
-- Fully isolated — each workspace is a self-contained dataset
+- Fully isolated: each workspace is a self-contained dataset
 - Managed by the `Base` declarative base (distinct from the metadata DB's `WorkspaceBase`)
 
 **3. Global Schema Database** (`data/nexus.db`)
@@ -166,7 +166,7 @@ BaseAgent (ABC)
 └── save_run(db)       → logs execution to agent_runs table
 ```
 
-Every agent follows the DELETE+INSERT write pattern — existing output rows are deleted before new ones are inserted. This ensures idempotency: re-running an agent produces identical results without duplicates.
+Each agent replaces its output tables on every run, deleting and inserting in one transaction, so running it again gives the same result with no duplicates.
 
 ### Pipeline Execution Order
 
@@ -206,29 +206,25 @@ Stage 14: AuditAgent + QueryAgent
 
 The pipeline is a declarative spec in `services/pipeline.py` (`PIPELINE`), where each agent is an `AgentSpec` carrying a `critical` flag. Both the workspace generator and CLI use `execute_pipeline()`, which inspects each agent's `_status`:
 
-- **Critical agents** — Behavior, Segmentation, Sentiment, Churn, Recommendation. A failure aborts the run; the workspace is marked `failed` with a message naming the agent.
-- **Non-critical agents** — Narrative, Audit, Query. A `failed`/`partial` outcome does *not* abort: the run still completes to `ready` but is flagged **degraded** — the issue is recorded in `pipeline_warnings` and exposed via the computed `health` field (`"ok" | "degraded"`), so the dashboard can show which sections may be incomplete.
+Behavior, Segmentation, Sentiment, Churn, and Recommendation are critical: if one fails, the run stops and the workspace is marked `failed` with a message naming the agent. Narrative, Audit, and Query are not. If one of them fails or only partly succeeds, the run still finishes as `ready`, the problem goes into `pipeline_warnings`, and the computed `health` field reads `degraded` so the dashboard can show which sections may be incomplete.
 
 All agents in an invocation share one `run_id`. Each stage replaces its output and writes its audit record in the same transaction; execution failures roll back output changes before recording failure. Partial validation results remain available with warnings. Source generation also commits all seven tables atomically and releases each generated frame before creating the next.
 
 Missing or unreadable audit inputs produce failed findings. The Agent Audit endpoint selects the latest run per agent in SQL, including failures, instead of loading all successful history and hiding recent failures.
 
-Two guarantees keep a workspace from getting stuck before it reaches a terminal state:
+A workspace cannot get stuck in `generating`. The time budget from `generation_timeout_seconds(customer_count)` grows with workspace size and is checked by the worker at every checkpoint, including between batches of the events table, and by each status poll. A poll that finds the budget spent marks the workspace failed and tells the worker to stop. The owner, or anyone with the workspace's token, can also cancel a setup from the progress screen (`POST /api/workspaces/{id}/cancel`). Worker threads do not survive a restart, so on startup `reconcile_orphaned_workspaces()` marks any workspace still `generating` as failed with a retry message.
 
-- **Scaled timeout** — `generation_timeout_seconds(customer_count)` grows the budget with workspace size (so large ML/SHAP runs aren't killed prematurely) and is shared by both the worker thread and the poll-side check.
-- **Startup reconciliation** — background threads don't survive a restart, so `reconcile_orphaned_workspaces()` runs on app startup and flips any workspace still marked `generating` to `failed` with a retry message.
-
-Each executed agent's outcome (status + duration + tokens) is logged to `agent_runs` and surfaced on the **Agent Audit** page, making the lineage of each insight legible.
+Each agent run's status, duration, token count, and summary (for the churn agent, its model metrics) go into `agent_runs`. The Agent Audit page shows them, and the churn page's model card reads the latest churn run.
 
 ### Optional Provider Architecture
 
 The `LLMClient` service supports three modes, selected automatically by environment:
 
-1. **Mock mode** (default) — deterministic canned responses, zero cost, fully offline
-2. **Anthropic mode** — Anthropic SDK adapter (when `ANTHROPIC_API_KEY` is set)
-3. **OpenAI mode** — OpenAI SDK adapter (when `OPENAI_API_KEY` is set)
+1. Mock (the default): no provider calls, no cost, works offline
+2. Anthropic, when `ANTHROPIC_API_KEY` is set
+3. OpenAI, when `OPENAI_API_KEY` is set
 
-Provider calls are used only for narrative generation and query intent classification. All scoring, segmentation, and prediction logic uses rule-based algorithms and scikit-learn models. The core intelligence layer remains deterministic and reproducible.
+A provider is used for one thing: choosing a query template for an Ask Anything question the keyword matcher cannot place. It can only pick from the approved templates and never writes SQL. Narratives are built from templates, and all scoring, segmentation, and prediction uses rules and scikit-learn models, so results are deterministic and reproducible.
 
 ### ML Components
 
@@ -244,7 +240,7 @@ Provider calls are used only for narrative generation and query intent classific
 **SegmentationAgent** uses an RFM (Recency, Frequency, Monetary) waterfall classification:
 - 5 segments: Champions, Loyal, At Risk, Needs Attention, New
 - Each assignment includes a human-readable reason string
-- Deterministic rules, not clustering — every classification is explainable
+- Deterministic rules rather than clustering, so every assignment can be explained
 
 ---
 
@@ -276,9 +272,15 @@ POST /api/workspaces/{id}/generate
   └── Mark workspace status → "ready"
 ```
 
-Data generation is seeded for reproducibility. The same seed + configuration always produces identical data. Cross-table correlations ensure realistic patterns — for example, high-engagement customers generate more orders, better NPS scores, and lower churn probability.
+Data generation is seeded for reproducibility. The same seed + configuration always produces identical data. The tables are correlated: highly engaged customers place more orders, give better NPS scores, and churn less.
 
 Churn can happen at any tenure past two months, with a long tail past the first year. Exactly `churn_rate` of customers churn inside the data window. Customers whose churn date falls after the window stay active but are already on their way out: their activity fades and their support and feedback sour toward that date, which is what the churn model learns to catch. That date is generator state and is never stored.
+
+### CSV Import
+
+An owner can build a workspace from uploaded CSV files instead (`POST /api/workspaces/import`, implemented in `services/data_import.py`). Each file maps to one source table; only `customers.csv` is required, and `GET /api/workspaces/import/spec` lists the accepted columns. Values are parsed and rewritten into the generator's formats (ISO dates and zone-free timestamps) because the feature queries compare dates as text. Every problem in every file is collected and returned at once as a `422`, and nothing is written unless the whole upload is valid. The upload's size is checked from `Content-Length` before the body is parsed.
+
+An imported workspace records `reference_date` in `workspace_context`: the day after the latest date in the upload. The feature engine and churn model measure recency from it rather than from the synthetic window's end. Regenerating an imported workspace reruns the agents without touching the source tables, and a `.imported` marker file beside its database keeps storage pruning away from data that has no seed to rebuild it from.
 
 ### Configuration Controls
 
@@ -331,7 +333,7 @@ The UI follows a cinematic glassmorphism direction:
 - **6 ambient orbs**: Floating radial gradients with drift animations for atmospheric depth
 - **Typography**: Geist Sans (UI text) + Geist Mono (numbers and data)
 
-Reusable component kit: `StatCard`, `ChartCard`, `Badge`, `DataTable` — all glass-aware and animation-ready.
+Shared components in `components/shared/` (`Card`, `ChartCard`, `StatCard`, `Badge`, `Skeleton`, `ExportButton`, and others) carry the glass styling and entrance animations.
 
 ---
 
@@ -364,6 +366,9 @@ The `QueryAgent` uses strict intent classification + whitelisted SQL patterns. N
 - `MAX_CONCURRENT_GENERATIONS` limits simultaneous background generation jobs
 - Generation start requests return `429` when capacity is reached
 - Startup reconciliation marks interrupted `generating` workspaces as failed with a retryable message
+- `MAX_DEMO_STARTS_PER_HOUR` caps public demo starts across all visitors, and demos younger than `DEMO_MIN_AGE_MINUTES` are never reclaimed
+- Wrong owner passcodes and setup codes are throttled after `OWNER_AUTH_MAX_GUESSES` distinct guesses per `OWNER_AUTH_WINDOW_SECONDS`; these limits are global because proxies hide client addresses
+- CSV imports are limited to 10,000 customers and `MAX_IMPORT_MEGABYTES` in total
 
 ### Error Handling
 
