@@ -3,8 +3,8 @@
 The model predicts churn within the next PREDICTION_HORIZON_DAYS. It trains on
 monthly snapshots: at each cutoff, every customer still active is measured as
 of that date and labelled by whether they churned in the following horizon.
-Measuring everyone at the end of the window instead let the model recognise
-churn that had already happened.
+Nothing recorded after a cutoff reaches its features, so the model cannot
+learn from the silence that follows a customer leaving.
 
 Retained snapshots are sampled down to bound training time and the scores are
 corrected for that sampling, so a probability reads as the chance of churning
@@ -47,12 +47,12 @@ from app.agents.churn.explanations import (
 )
 from app.db.outputs import replace_output
 from app.services.feature_engine import (
-    REFERENCE_DATE,
     compute_event_features,
     compute_revenue_features,
     compute_sentiment_features,
     compute_support_features,
     compute_tenure_features,
+    workspace_reference_date,
 )
 
 POINT_IN_TIME_FEATURES = (
@@ -76,8 +76,9 @@ class ChurnAgent(BaseAgent):
             text("SELECT customer_id, signup_date, is_churned, churned_date FROM customers"),
             conn,
         )
-        training, keep_fraction = _training_panel(customers)
-        scoring = _scoring_snapshots(customers)
+        reference = workspace_reference_date(conn)
+        training, keep_fraction = _training_panel(customers, reference)
+        scoring = _scoring_snapshots(customers, reference)
         self._logger.info(
             "snapshots_built",
             training=len(training),
@@ -157,6 +158,7 @@ class ChurnAgent(BaseAgent):
                 "model_type": "GradientBoostingClassifier",
                 "model_params": MODEL_PARAMS,
                 "prediction_horizon_days": PREDICTION_HORIZON_DAYS,
+                "reference_date": reference.date().isoformat(),
                 "tier_distribution": tier_dist,
                 "avg_churn_probability": avg_prob,
                 "roc_auc": roc_auc,
@@ -288,7 +290,7 @@ def _failure(error: str) -> Dict[str, Any]:
     }
 
 
-def _training_panel(customers: pd.DataFrame) -> Tuple[pd.DataFrame, float]:
+def _training_panel(customers: pd.DataFrame, reference: datetime) -> Tuple[pd.DataFrame, float]:
     """Monthly at-risk snapshots, labelled by churn within the next horizon.
 
     Cutoffs step back one horizon at a time from the last fully observed one.
@@ -305,7 +307,7 @@ def _training_panel(customers: pd.DataFrame) -> Tuple[pd.DataFrame, float]:
     placeable = signup.notna() & ~(churned & churn_date.isna())
 
     rounds = []
-    cutoff = pd.Timestamp(REFERENCE_DATE) - horizon
+    cutoff = pd.Timestamp(reference) - horizon
     while placeable.any() and cutoff - min_history >= signup[placeable].min():
         at_risk = (
             placeable
@@ -339,12 +341,12 @@ def _undo_negative_sampling(probabilities: np.ndarray, keep_fraction: float) -> 
     return scaled / (scaled + 1.0 - probabilities)
 
 
-def _scoring_snapshots(customers: pd.DataFrame) -> pd.DataFrame:
-    """Active customers, measured at the end of the data window."""
+def _scoring_snapshots(customers: pd.DataFrame, reference: datetime) -> pd.DataFrame:
+    """Active customers, measured at the end of the workspace's data."""
     active = customers[~customers["is_churned"].astype(bool)]
     return pd.DataFrame({
         "customer_id": active["customer_id"],
-        "as_of": pd.Timestamp(REFERENCE_DATE),
+        "as_of": pd.Timestamp(reference),
     }).reset_index(drop=True)
 
 

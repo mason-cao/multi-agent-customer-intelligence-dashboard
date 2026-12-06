@@ -18,6 +18,7 @@ from app.services.feature_engine import (
     compute_revenue_features,
     compute_support_features,
     compute_tenure_features,
+    workspace_reference_date,
 )
 
 # Bump when features, weights, or computation logic changes.
@@ -60,6 +61,7 @@ class BehaviorAgent(BaseAgent):
         conn = db.connection()
 
         features = pd.read_sql(text("SELECT customer_id FROM customers"), conn)
+        as_of = workspace_reference_date(conn)
         customer_count = len(features)
         self._logger.info("computing_features", customers=customer_count)
 
@@ -70,7 +72,7 @@ class BehaviorAgent(BaseAgent):
             compute_support_features,
             compute_tenure_features,
         ):
-            features = features.merge(compute(conn), on="customer_id", how="left")
+            features = features.merge(compute(conn, as_of), on="customer_id", how="left")
 
         features = features.fillna(FEATURE_DEFAULTS)
         features[INTEGER_FEATURES] = features[INTEGER_FEATURES].astype(int)

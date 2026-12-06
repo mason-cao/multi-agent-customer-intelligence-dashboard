@@ -15,11 +15,13 @@ from datetime import datetime
 import numpy as np
 import pandas as pd
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.services.data_generation.definitions import END_DATE
 
-# Recency features are measured back from the end of the synthetic data
-# window, not from wall-clock time, so a workspace reads the same on any day.
+# Recency features are measured back from the end of a workspace's data, not
+# from wall-clock time, so a workspace reads the same on any day. Generated data
+# ends at END_DATE; an imported workspace records its own end.
 REFERENCE_DATE = END_DATE
 
 TREND_WEEKS = 12
@@ -30,6 +32,23 @@ _TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%S"
 _DATE_FORMAT = "%Y-%m-%d"
 
 AsOf = datetime | pd.DataFrame
+
+
+def workspace_reference_date(conn) -> datetime:
+    """The end of this workspace's data: workspace_context.reference_date,
+    or the synthetic window's end when none is recorded."""
+    try:
+        value = conn.execute(text(
+            "SELECT value FROM workspace_context WHERE key = 'reference_date'"
+        )).scalar()
+    except SQLAlchemyError:
+        value = None
+    if value:
+        try:
+            return datetime.fromisoformat(value)
+        except ValueError:
+            pass
+    return REFERENCE_DATE
 
 
 @contextmanager
@@ -109,9 +128,8 @@ def compute_event_features(conn, as_of: AsOf = REFERENCE_DATE) -> pd.DataFrame:
 def compute_login_trend(conn, as_of: AsOf = REFERENCE_DATE) -> pd.DataFrame:
     """Classify each customer's weekly login trend over the last 12 weeks.
 
-    Weeks without a login count as zero. Fitting only the weeks that had
-    activity (the previous behavior) hid drop-offs: a customer who stopped
-    logging in halfway through the window looked flat instead of declining.
+    Weeks without a login count as zero, so a customer who stops logging in
+    halfway through the window reads as declining rather than flat.
     Customers with no logins in the window are absent from the result.
     """
     with _cutoffs(conn, as_of, "behavior_events"):

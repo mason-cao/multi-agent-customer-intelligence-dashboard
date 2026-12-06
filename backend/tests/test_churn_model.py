@@ -404,3 +404,39 @@ def test_customer_lookup_marks_churned_customers_instead_of_printing_nan(pipelin
     assert "churned" in result["answer_text"].lower()
     assert "nan" not in result["answer_text"].lower()
     json.dumps(result["structured_result"], allow_nan=False)
+
+
+def _set_reference_date(engine, value: str):
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO workspace_context (key, value) VALUES ('reference_date', :value)"
+        ), {"value": value})
+
+
+def test_features_are_measured_at_the_workspaces_own_data_end(engine):
+    """Imported data does not end where the synthetic window does."""
+    from app.agents.behavior_agent import BehaviorAgent
+
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO customers (customer_id, name, email, company, industry, company_size, "
+            "plan_tier, signup_date, region, acquisition_channel, is_churned) VALUES "
+            "('c1', 'n', 'e', 'c', 'i', 's', 'p', '2023-01-01', 'r', 'x', 0)"
+        ))
+    _logins(engine, [("c1", "2023-06-20T10:00:00"), ("c1", "2023-06-28T10:00:00")])
+    _set_reference_date(engine, "2023-07-01")
+
+    with sessionmaker(bind=engine)() as db:
+        BehaviorAgent().execute(db)
+    with engine.connect() as connection:
+        logins = connection.execute(text(
+            "SELECT login_frequency_30d FROM customer_features WHERE customer_id = 'c1'"
+        )).scalar_one()
+
+    assert logins == 2
+
+
+def test_churn_model_reports_the_reference_date_it_scored_at(pipeline):
+    _, outcomes = pipeline
+
+    assert outcomes["ChurnAgent"]["churn_summary"]["reference_date"] == "2025-12-31"
