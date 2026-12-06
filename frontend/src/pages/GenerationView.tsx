@@ -49,9 +49,8 @@ export default function GenerationView({
     return () => clearTimeout(timer);
   }, [isComplete, countdown, navigate, onComplete]);
 
-  // Progress is positioned by the backend's numeric stage index, which lines
-  // up with STAGE_ORDER. Matching on the stage's display name instead meant a
-  // reworded label on the server left every row stuck on "pending".
+  // Progress follows the backend's numeric stage index, which lines up with
+  // STAGE_ORDER, so the server can reword a stage label without breaking it.
   const lastStage = STAGE_ORDER.length - 1;
   const stageIndex = Math.min(Math.max(workspace.stage_index ?? 0, 0), lastStage);
   const stages = generationProgress(stageIndex, workspace.total_stages ?? lastStage);

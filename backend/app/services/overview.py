@@ -1,7 +1,7 @@
 """Aggregates behind the Overview page.
 
-Everything is computed in SQL. The routes used to pull every order and signup
-into Python on each request, which grew linearly with workspace size.
+Everything is computed in SQL, so a request does not load every order and
+signup into Python.
 """
 
 from datetime import date, timedelta

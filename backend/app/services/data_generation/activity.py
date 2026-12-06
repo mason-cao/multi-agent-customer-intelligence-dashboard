@@ -69,9 +69,8 @@ def generate_events(
 ) -> Iterator[pd.DataFrame]:
     """Yield behavioral events in batches of customers.
 
-    Every draw is vectorized across a whole batch. The row-at-a-time loop this
-    replaces spent most of a workspace's generation time here and held every
-    event in memory as a Python dict.
+    Every draw is vectorized across a whole batch. Events are by far the
+    largest table, and batching keeps generation fast and peak memory flat.
     """
     lifetimes = list(iter_lifetimes(customers))
     for start in range(0, len(lifetimes), EVENT_BATCH_CUSTOMERS):

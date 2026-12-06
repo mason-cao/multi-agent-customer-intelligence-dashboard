@@ -135,8 +135,8 @@ def _aggregate_metrics(engine) -> Dict[str, Any]:
         engine,
     )
     # The headline average is per document, the same figure the dashboard KPI
-    # and the audit's groundedness check use. It used to be an average of
-    # per-customer averages, so the summary and the KPI beside it disagreed.
+    # and the audit's groundedness check use, so the summary matches the KPI
+    # beside it. Averaging per-customer averages would weigh one review like twenty.
     s["avg_sentiment"] = float(
         (sent_agg["avg_s"] * sent_agg["docs"]).sum() / sent_agg["docs"].sum()
     )

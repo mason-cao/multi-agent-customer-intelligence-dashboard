@@ -130,9 +130,8 @@ TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%S"
 def uids(rng: np.random.Generator, count: int) -> list[str]:
     """Opaque 128-bit ids in UUID layout, drawn from the dataset's generator.
 
-    uuid4() ignored the seed, so two runs with the same seed produced the same
-    customers under different ids. Drawing ids from `rng` makes a seeded
-    dataset reproducible end to end.
+    uuid4() ignores the seed. Drawing ids from `rng` keeps a seeded dataset
+    identical across runs, ids included.
     """
     raw = rng.bytes(16 * count).hex()
     return [

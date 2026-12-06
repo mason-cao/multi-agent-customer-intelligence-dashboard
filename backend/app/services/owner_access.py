@@ -26,9 +26,9 @@ _HASH_ITERATIONS = 260_000
 _SETUP_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 _SETUP_CODE_GROUPS = 3
 
-# Every admin request carries the passcode, and the frontend polls. Rerunning
-# PBKDF2 each time cost ~100ms of CPU per request, so remember the passcode
-# that last verified against the current stored hash. The memo holds an HMAC
+# Every admin request carries the passcode, and the frontend polls. PBKDF2
+# costs about 100ms of CPU, so the passcode that last verified against the
+# current stored hash is remembered. The memo holds an HMAC
 # under a per-process random key, never the passcode itself.
 _MEMO_KEY = secrets.token_bytes(32)
 _verified: tuple[str, bytes] | None = None

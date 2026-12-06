@@ -35,12 +35,12 @@ PLAN_WEIGHTS_BY_SIZE = {
 PAYMENT_METHODS = ["credit_card", "invoice", "ach"]
 PAYMENT_METHOD_WEIGHTS = [0.60, 0.25, 0.15]
 # (off, on) weights for auto-renewal. Customers on their way out switch it off
-# more often, but not always: when every churned customer had it off, the
-# churn model read the label from this column instead of learning behavior.
+# more often, but not always; if every one of them did, the churn model could
+# read the outcome straight from this column.
 AUTO_RENEW_WEIGHTS = {True: [0.6, 0.4], False: [0.1, 0.9]}
-# Days from signup to churn: at least two months, with a long tail so churn
-# continues after the first year. When churn stopped at 300 days, every
-# established customer carried zero risk and risk tiers ranked ties.
+# Days from signup to churn: at least two months, with a long tail so
+# established customers can still leave. With a hard cutoff, everyone past it
+# would carry zero risk and the risk tiers would be ranking ties.
 MIN_DAYS_TO_CHURN = 60
 CHURN_DELAY_SCALE_DAYS = 240
 

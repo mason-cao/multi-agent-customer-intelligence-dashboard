@@ -77,8 +77,8 @@ def _generate_insights(s: Dict[str, Any]) -> List[Dict[str, Any]]:
         })
 
     if s["immediate_count"] > 0:
-        # Name what the P1 queue actually holds. This used to quote the whole
-        # Critical tier, which is larger than the queue it was "included" in.
+        # Name what the P1 queue holds. The Critical tier is larger than the
+        # queue, so quoting it here would overstate the workload.
         p1_breakdown = [
             f"{count:,} {label}"
             for count, label in (
