@@ -1,4 +1,4 @@
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from pydantic import BaseModel
 
@@ -33,6 +33,11 @@ class ChurnModelCard(BaseModel):
     prediction_horizon_days: Optional[int] = None
     roc_auc: Optional[float] = None
     avg_churn_probability: Optional[float] = None
+    # Share of past monthly snapshots followed by churn within the horizon;
+    # risk tiers are multiples of it.
+    historical_churn_rate: Optional[float] = None
+    # Lowest churn probability in each tier above Low.
+    tier_thresholds: Dict[str, float] = {}
     training_snapshots: Optional[int] = None
     training_churned: Optional[int] = None
     customers_scored: Optional[int] = None

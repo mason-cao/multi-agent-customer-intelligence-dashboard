@@ -38,6 +38,8 @@ def build_churn_model_card(db: Session) -> ChurnModelCard:
         prediction_horizon_days=summary.get("prediction_horizon_days"),
         roc_auc=summary.get("roc_auc"),
         avg_churn_probability=summary.get("avg_churn_probability"),
+        historical_churn_rate=summary.get("historical_churn_rate"),
+        tier_thresholds=summary.get("tier_thresholds") or {},
         training_snapshots=summary.get("training_snapshots"),
         training_churned=summary.get("training_churned"),
         customers_scored=summary.get("total_customers_scored"),

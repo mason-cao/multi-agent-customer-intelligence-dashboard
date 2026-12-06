@@ -39,10 +39,12 @@ from app.agents.churn.definitions import (
     NEGATIVES_PER_POSITIVE,
     PREDICTION_HORIZON_DAYS,
     SCORING_VERSION,
+    TIER_RISK_MULTIPLES,
 )
 from app.agents.churn.explanations import (
-    _assign_tiers_by_rank,
+    _assign_tiers,
     _generate_explanation,
+    _tier_thresholds,
     _top_shap_factors,
 )
 from app.db.outputs import replace_output
@@ -100,6 +102,7 @@ class ChurnAgent(BaseAgent):
                 "Churn model needs at least 2 churned and 2 retained customers; "
                 f"found {int(labels.sum())} churned of {len(labels)}"
             )
+        usual_rate = _usual_churn_rate(labels, keep_fraction)
 
         subscriptions = _subscription_features(conn)
         # Features are computed per cutoff: each round lists a customer once.
@@ -133,7 +136,7 @@ class ChurnAgent(BaseAgent):
         shap_matrix, global_importance = self._compute_shap(model, X_score)
 
         predictions = self._build_predictions(
-            scoring["customer_id"].to_numpy(), probabilities, shap_matrix, X_score,
+            scoring["customer_id"].to_numpy(), probabilities, shap_matrix, X_score, usual_rate,
         )
         replace_output(db, "churn_predictions", predictions)
 
@@ -160,6 +163,11 @@ class ChurnAgent(BaseAgent):
                 "prediction_horizon_days": PREDICTION_HORIZON_DAYS,
                 "reference_date": reference.date().isoformat(),
                 "tier_distribution": tier_dist,
+                "historical_churn_rate": round(usual_rate, 4),
+                "tier_thresholds": {
+                    tier: round(threshold, 4)
+                    for tier, threshold in _tier_thresholds(usual_rate).items()
+                },
                 "avg_churn_probability": avg_prob,
                 "roc_auc": roc_auc,
                 "global_feature_importance": global_importance,
@@ -184,27 +192,16 @@ class ChurnAgent(BaseAgent):
 
         summary = output.get("churn_summary", {})
 
-        # All four risk tiers should be represented
+        # Tiers follow absolute risk, so a healthy base can be mostly Low and
+        # leave a tier empty; only unknown tier names are an error.
         tier_dist = summary.get("tier_distribution", {})
-        valid_tiers = {"Critical", "High", "Medium", "Low"}
-        present = set(tier_dist.keys())
-        missing = valid_tiers - present
-        if missing:
-            errors.append(f"Missing risk tiers: {missing}")
-        invalid = present - valid_tiers
+        invalid = set(tier_dist) - {tier for _, tier in TIER_RISK_MULTIPLES}
         if invalid:
             errors.append(f"Invalid risk_tier values: {invalid}")
 
-        # With percentile-based tiers, no single tier should exceed 50%
-        # (expected max is ~35% for Low)
-        total = sum(tier_dist.values()) if tier_dist else 0
-        if total > 0:
-            for tier, count in tier_dist.items():
-                frac = count / total
-                if frac > 0.50:
-                    errors.append(
-                        f"Tier '{tier}' dominates at {frac:.1%} (>50%)"
-                    )
+        usual_rate = summary.get("historical_churn_rate", 0)
+        if not (0.0 < usual_rate < 1.0):
+            errors.append(f"historical_churn_rate {usual_rate} outside range (0, 1)")
 
         avg = summary.get("avg_churn_probability", -1)
         if not (0.0 < avg < 0.50):
@@ -247,13 +244,12 @@ class ChurnAgent(BaseAgent):
         return shap_values, global_importance
 
     def _build_predictions(
-        self, customer_ids, probabilities, shap_matrix, X
+        self, customer_ids, probabilities, shap_matrix, X, usual_rate
     ):
         """Build the output DataFrame with tiers, risk factors, and explanations."""
         now = datetime.now(timezone.utc).isoformat()
 
-        # Assign risk tiers by population-relative rank
-        tiers = _assign_tiers_by_rank(probabilities)
+        tiers = _assign_tiers(probabilities, usual_rate)
         tier_counts = dict(zip(*np.unique(tiers, return_counts=True)))
         self._logger.info("tiers_assigned", distribution=tier_counts)
 
@@ -329,6 +325,17 @@ def _training_panel(customers: pd.DataFrame, reference: datetime) -> Tuple[pd.Da
     sampled = negatives.sample(n=keep, random_state=MODEL_PARAMS["random_state"])
     keep_fraction = keep / len(negatives) if len(negatives) else 1.0
     return pd.concat([positives, sampled], ignore_index=True)[columns], keep_fraction
+
+
+def _usual_churn_rate(labels: np.ndarray, keep_fraction: float) -> float:
+    """Share of monthly snapshots followed by churn within the horizon.
+
+    Retained snapshots were sampled down to keep_fraction, so each one kept
+    stands for 1 / keep_fraction of the full history.
+    """
+    churned = float(labels.sum())
+    retained = (len(labels) - churned) / keep_fraction
+    return churned / (churned + retained)
 
 
 def _undo_negative_sampling(probabilities: np.ndarray, keep_fraction: float) -> np.ndarray:

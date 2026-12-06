@@ -39,7 +39,8 @@ def _customer_mrr(db: Session):
 @router.get("/distribution", response_model=list[ChurnDistribution])
 @handle_errors("get_churn_distribution")
 def get_churn_distribution(db: Session = Depends(get_db)):
-    """Risk tier counts and MRR at risk per tier."""
+    """Risk tier counts and MRR at risk per tier, every tier listed once any
+    customer is scored."""
     sub_mrr = _customer_mrr(db)
 
     rows = (
@@ -55,15 +56,20 @@ def get_churn_distribution(db: Session = Depends(get_db)):
         .all()
     )
 
+    tiers = {
+        r.risk_tier: {
+            "risk_tier": r.risk_tier,
+            "count": r.count,
+            "mrr_at_risk": round(float(r.mrr_at_risk), 2),
+        }
+        for r in rows
+    }
+    if tiers:
+        # Tiers follow absolute risk, so a healthy base can leave one empty.
+        for tier in TIER_ORDER:
+            tiers.setdefault(tier, {"risk_tier": tier, "count": 0, "mrr_at_risk": 0.0})
     return sorted(
-        (
-            {
-                "risk_tier": r.risk_tier,
-                "count": r.count,
-                "mrr_at_risk": round(float(r.mrr_at_risk), 2),
-            }
-            for r in rows
-        ),
+        tiers.values(),
         key=lambda tier: TIER_ORDER.get(tier["risk_tier"], len(TIER_ORDER)),
     )
 

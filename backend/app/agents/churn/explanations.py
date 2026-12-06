@@ -8,32 +8,27 @@ from app.agents.churn.definitions import (
     FEATURE_DISPLAY_NAMES,
     MODEL_FEATURES,
     RISK_DESCRIPTORS,
-    TIER_PERCENTILE_BREAKS,
+    TIER_RISK_MULTIPLES,
 )
 
 
-def _assign_tiers_by_rank(probabilities: np.ndarray) -> np.ndarray:
-    """Assign risk tiers by population-relative rank.
+def _tier_thresholds(usual_rate: float) -> Dict[str, float]:
+    """The lowest 30-day churn probability that reaches each tier above Low."""
+    return {tier: multiple * usual_rate for multiple, tier in TIER_RISK_MULTIPLES if multiple > 0}
 
-    Uses percentile rank (not value-based thresholds) so that the
-    tier distribution is meaningful even when probabilities cluster
-    around a few values.  Standard practice in credit and churn
-    risk scoring.
+
+def _assign_tiers(probabilities: np.ndarray, usual_rate: float) -> np.ndarray:
+    """Tier each customer by how their risk compares with the usual churn rate.
+
+    Scores cluster near zero with a long tail, so a fixed share of customers
+    per tier would call many below-average accounts Critical.
     """
-    n = len(probabilities)
-    # argsort twice gives the 0-indexed rank for each element
-    ranks = np.argsort(np.argsort(probabilities))
-    # Convert to percentile (0-100)
-    percentiles = (ranks + 1) / n * 100
-
-    tiers = np.empty(n, dtype=object)
-    for percentile_floor, tier_name in TIER_PERCENTILE_BREAKS:
-        mask = percentiles >= percentile_floor
-        # Only assign if not already assigned by a higher tier
-        unassigned = tiers == None  # noqa: E711
-        tiers[mask & unassigned] = tier_name
-
-    return tiers
+    thresholds = _tier_thresholds(usual_rate)
+    return np.select(
+        [probabilities >= threshold for threshold in thresholds.values()],
+        list(thresholds),
+        default=TIER_RISK_MULTIPLES[-1][1],
+    ).astype(object)
 
 
 def _top_shap_factors(
@@ -90,9 +85,9 @@ def _generate_explanation(
 ) -> str:
     """Build a human-readable churn explanation from SHAP-based factors.
 
-    Separates risk-increasing and risk-decreasing (protective) factors so
-    explanations remain honest when rank-based tiers diverge from absolute
-    probability values.  Includes numeric values for per-customer specificity.
+    Separates risk-increasing and risk-decreasing (protective) factors, so a
+    low-risk customer's explanation names what protects them. Includes numeric
+    values for per-customer specificity.
     """
     if not factors:
         return "Insufficient data for detailed risk factor analysis."

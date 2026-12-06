@@ -66,6 +66,11 @@ export default function ModelCard({ className = '' }: { className?: string }) {
           <Stat
             label="Avg 30-day risk"
             value={model.avg_churn_probability != null ? formatPercent(model.avg_churn_probability) : '—'}
+            hint={
+              model.historical_churn_rate != null
+                ? `usual rate ${formatPercent(model.historical_churn_rate)}`
+                : undefined
+            }
           />
           <Stat
             label="Trained"

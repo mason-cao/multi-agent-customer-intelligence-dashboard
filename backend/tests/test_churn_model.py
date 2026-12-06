@@ -183,12 +183,11 @@ def test_dormant_customer_with_busy_sessions_is_reengaged_not_upsold():
 
 
 def test_healthy_champion_in_critical_tier_is_rewarded_not_escalated():
-    """Critical is a relative tier: a Champion with positive sentiment can rank
-    there at well under 1% absolute risk."""
+    """A satisfied Champion gets no retention pressure, even at Critical risk."""
     from app.agents.recommendation.rules import _evaluate_rules
 
     customer = {
-        "risk_tier": "Critical", "churn_probability": 0.004, "value_tier": "high",
+        "risk_tier": "Critical", "churn_probability": 0.08, "value_tier": "high",
         "payment_failures_90d": 0, "mrr": 499.0, "auto_renew": 1,
         "sentiment_category": "positive", "avg_sentiment": 0.36,
         "support_burden": "low", "support_ticket_count_30d": 0,
@@ -203,8 +202,8 @@ def test_healthy_champion_in_critical_tier_is_rewarded_not_escalated():
 
 
 def test_audit_finds_no_inconsistencies_on_a_generated_workspace(thousand_customer_pipeline):
-    """Rank-based tiers can place a healthy Champion in Critical; it must not
-    then receive retention actions, and Dormant accounts get no growth offers."""
+    """A healthy Champion gets no retention actions, and Dormant accounts get no
+    growth offers."""
     engine, _ = thousand_customer_pipeline
     with engine.connect() as connection:
         failed = connection.execute(text(
@@ -440,3 +439,67 @@ def test_churn_model_reports_the_reference_date_it_scored_at(pipeline):
     _, outcomes = pipeline
 
     assert outcomes["ChurnAgent"]["churn_summary"]["reference_date"] == "2025-12-31"
+
+
+def test_risk_tiers_compare_each_score_with_the_usual_churn_rate():
+    from app.agents.churn.explanations import _assign_tiers
+
+    tiers = _assign_tiers(np.array([0.001, 0.0099, 0.01, 0.019, 0.02, 0.039, 0.04, 0.5]), 0.01)
+
+    assert list(tiers) == ["Low", "Low", "Medium", "Medium", "High", "High", "Critical", "Critical"]
+
+
+def test_no_critical_customer_is_at_or_below_the_usual_churn_rate(pipeline):
+    """The top 15% of a skewed score distribution reaches far below the usual
+    rate; a Critical customer must be at real risk, not merely ranked high."""
+    engine, outcomes = pipeline
+    summary = outcomes["ChurnAgent"]["churn_summary"]
+    rate = summary["historical_churn_rate"]
+    with engine.connect() as connection:
+        scores = pd.read_sql(text("SELECT churn_probability, risk_tier FROM churn_predictions"), connection)
+
+    # Stored rates and probabilities are rounded to four decimals, so k times
+    # the stored rate can be off by up to (k + 1) half-units.
+    assert 0 < rate < 1
+    assert summary["tier_thresholds"] == {
+        tier: pytest.approx(multiple * rate, abs=(multiple + 1) * 6e-5)
+        for tier, multiple in (("Critical", 4), ("High", 2), ("Medium", 1))
+    }
+    lowest = scores.groupby("risk_tier")["churn_probability"].min()
+    assert lowest["Critical"] >= summary["tier_thresholds"]["Critical"] - 1e-4
+    assert scores.loc[scores["risk_tier"] == "Low", "churn_probability"].max() <= rate + 1e-4
+
+
+def test_churn_validation_accepts_a_mostly_low_risk_base():
+    from app.agents.churn_agent import ChurnAgent
+
+    is_valid, errors = ChurnAgent().validate_output({
+        "rows_affected": 100,
+        "input_count": 100,
+        "churn_summary": {
+            "tier_distribution": {"Critical": 4, "Low": 96},
+            "historical_churn_rate": 0.012,
+            "avg_churn_probability": 0.011,
+            "roc_auc": 0.9,
+        },
+    })
+
+    assert is_valid, errors
+
+
+def test_churn_validation_requires_a_usual_churn_rate():
+    from app.agents.churn_agent import ChurnAgent
+
+    is_valid, errors = ChurnAgent().validate_output({
+        "rows_affected": 10,
+        "input_count": 10,
+        "churn_summary": {
+            "tier_distribution": {"Low": 10},
+            "historical_churn_rate": 0.0,
+            "avg_churn_probability": 0.01,
+            "roc_auc": 0.9,
+        },
+    })
+
+    assert not is_valid
+    assert any("historical_churn_rate" in error for error in errors)

@@ -1,6 +1,6 @@
 """Audit domains derived from the producing stages' configuration."""
 
-from app.agents.churn.definitions import TIER_PERCENTILE_BREAKS
+from app.agents.churn.definitions import TIER_RISK_MULTIPLES
 from app.agents.segmentation.definitions import VALID_CODES
 from app.agents.recommendation.definitions import ACTION_CATALOG
 from app.agents.narrative.definitions import SECTIONS
@@ -14,7 +14,7 @@ PER_CUSTOMER_TABLES = (
 ACTIVE_CUSTOMER_TABLES = frozenset({"churn_predictions", "recommendations"})
 SENTIMENT_SOURCE_TABLES = ("feedback", "support_tickets")
 STATIC_TABLE_MINIMUMS = {"executive_summaries": len(SECTIONS), "agent_runs": 1}
-VALID_RISK_TIERS = {tier for _, tier in TIER_PERCENTILE_BREAKS}
+VALID_RISK_TIERS = {tier for _, tier in TIER_RISK_MULTIPLES}
 VALID_SEGMENT_CODES = VALID_CODES
 VALID_SENTIMENT_LABELS = {"positive", "neutral", "negative"}
 VALID_ACTION_CODES = set(ACTION_CATALOG)

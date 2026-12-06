@@ -235,7 +235,7 @@ A provider is used for one thing: choosing a query template for an Ask Anything 
 - Validation: out-of-fold ROC-AUC with each customer's snapshots kept in one fold.
 - Scoring: active customers only, as of the end of the data window. Customers who already churned get no score and no recommendation.
 - Explainability: SHAP `TreeExplainer` computes per-customer feature attributions
-- Risk tiers: rank-based percentile bucketing (Critical/High/Medium/Low) for population-relative risk
+- Risk tiers: each score is compared with the workspace's usual 30-day churn rate, the share of past monthly snapshots followed by churn. Critical is 4× that rate or more, High 2–4×, Medium 1–2×, and Low below it. A healthy base is therefore mostly Low, and tier counts move when risk does. The rate and the cutoffs are recorded on the model card.
 
 **SegmentationAgent** uses an RFM (Recency, Frequency, Monetary) waterfall classification:
 - 5 segments: Champions, Loyal, At Risk, Needs Attention, New

@@ -139,9 +139,9 @@ def _evaluate_rules(
     churn_pct = f"{r['churn_probability']:.1%}"
     revenue_str = f"${r['total_revenue']:,.0f}"
     sentiment_str = f"{r['avg_sentiment']:.2f}"
-    # Risk tiers are relative, so a satisfied Champion can rank Critical at a
-    # small absolute risk. Retention pressure on them is what the audit's
-    # consistency check forbids; they go on to payment, upsell, or loyalty.
+    # A satisfied Champion gets no retention pressure, even at Critical risk:
+    # the audit's consistency check forbids it, and outreach would land on a
+    # happy customer. They go on to payment, upsell, or loyalty.
     escalates = not (
         r["segment_code"] == "champions" and r["sentiment_category"] == "positive"
     )

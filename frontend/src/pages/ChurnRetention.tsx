@@ -18,12 +18,13 @@ import ErrorCard from '../components/shared/ErrorCard';
 import Skeleton from '../components/shared/Skeleton';
 import {
   useChurnDistribution,
+  useChurnModel,
   useAtRiskCustomers,
   useFeatureImportance,
 } from '../api/hooks';
 import Badge from '../components/shared/Badge';
 import { RISK_COLORS, PALETTE } from '../utils/colors';
-import { formatCurrency } from '../utils/formatters';
+import { formatCurrency, formatPercent } from '../utils/formatters';
 import { AXIS_STYLE, GRID_STYLE, TOOLTIP_STYLE } from '../components/charts';
 
 /** Convert a hex color like #f87171 to an rgba string at a given alpha. */
@@ -34,10 +35,30 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r},${g},${b},${alpha})`;
 }
 
+/** The 30-day risk a tier covers. Workspaces scored before tiers had
+ *  thresholds have none to show. */
+function tierRange(tier: string, thresholds: Record<string, number> | undefined): string | null {
+  const { Critical: critical, High: high, Medium: medium } = thresholds ?? {};
+  if (critical == null || high == null || medium == null) return null;
+  switch (tier) {
+    case 'Critical':
+      return `30-day risk ≥ ${formatPercent(critical)}`;
+    case 'High':
+      return `30-day risk ${formatPercent(high)}–${formatPercent(critical)}`;
+    case 'Medium':
+      return `30-day risk ${formatPercent(medium)}–${formatPercent(high)}`;
+    case 'Low':
+      return `30-day risk < ${formatPercent(medium)}`;
+    default:
+      return null;
+  }
+}
+
 export default function ChurnRetention() {
   const { data: distribution, isLoading: distLoading, isError: distError } = useChurnDistribution();
   const { data: atRisk, isLoading: riskLoading, isError: riskError } = useAtRiskCustomers(15);
   const { data: features, isLoading: featLoading, isError: featError } = useFeatureImportance();
+  const { data: model } = useChurnModel();
 
   const isLoading = distLoading || riskLoading || featLoading;
   const isError = distError || riskError || featError;
@@ -82,6 +103,7 @@ export default function ChurnRetention() {
                 ? ((tier.count / totalCustomers) * 100).toFixed(1)
                 : '0';
               const colorKey = tier.risk_tier.toLowerCase();
+              const range = tierRange(tier.risk_tier, model?.tier_thresholds);
               return (
                 <Card
                   key={tier.risk_tier}
@@ -107,6 +129,9 @@ export default function ChurnRetention() {
                     <span className="font-mono text-white/80">{formatCurrency(tier.mrr_at_risk)}</span>
                     <span>MRR</span>
                   </p>
+                  {range && (
+                    <p className="mt-1 text-xs text-[var(--color-text-tertiary)]">{range}</p>
+                  )}
                 </Card>
               );
             })}

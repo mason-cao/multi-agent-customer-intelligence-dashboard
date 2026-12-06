@@ -91,6 +91,10 @@ export interface ChurnModelCard {
   prediction_horizon_days: number | null;
   roc_auc: number | null;
   avg_churn_probability: number | null;
+  /** Share of past monthly snapshots followed by churn; risk tiers are multiples of it. */
+  historical_churn_rate: number | null;
+  /** Lowest 30-day churn probability in each tier above Low. */
+  tier_thresholds: Record<string, number>;
   training_snapshots: number | null;
   training_churned: number | null;
   customers_scored: number | null;

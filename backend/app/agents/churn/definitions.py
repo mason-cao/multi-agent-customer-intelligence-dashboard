@@ -1,7 +1,7 @@
 """Churn configuration shared by computation and validation."""
 
 
-SCORING_VERSION = "gb-v2-point-in-time"
+SCORING_VERSION = "gb-v3-usual-rate-tiers"
 
 # The model predicts churn within this many days. Training rows are monthly
 # snapshots of every customer still active at each cutoff, labelled by whether
@@ -92,11 +92,14 @@ RISK_DESCRIPTORS = {
     "auto_renew": ("auto-renewal disabled", "auto-renewal active"),
 }
 
-TIER_PERCENTILE_BREAKS = [
-    (85, "Critical"),   # top 15%
-    (65, "High"),       # next 20%
-    (35, "Medium"),     # next 30%
-    (0, "Low"),         # bottom 35%
+# Risk tiers compare a customer's 30-day churn probability with the workspace's
+# usual 30-day churn rate, measured over its own history. A tier means the same
+# thing in every workspace, and when risk rises, more customers reach Critical.
+TIER_RISK_MULTIPLES = [
+    (4.0, "Critical"),  # four times the usual rate or more
+    (2.0, "High"),
+    (1.0, "Medium"),    # at or above the usual rate
+    (0.0, "Low"),       # below the usual rate
 ]
 
 MODEL_PARAMS = {

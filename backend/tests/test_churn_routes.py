@@ -142,6 +142,8 @@ async def test_model_card_reports_the_latest_churn_run(client):
         "prediction_horizon_days": 30, "roc_auc": 0.97, "avg_churn_probability": 0.0103,
         "training_snapshots": 2140, "training_churned": 140, "total_customers_scored": 860,
         "global_feature_importance": {"login frequency": 0.97, "customer tenure": 0.85, "NPS score": 0.01},
+        "historical_churn_rate": 0.0118,
+        "tier_thresholds": {"Critical": 0.0472, "High": 0.0236, "Medium": 0.0118},
     })
 
     body = (await client.get("/api/churn/model", headers=headers)).json()
@@ -154,6 +156,8 @@ async def test_model_card_reports_the_latest_churn_run(client):
     assert [f["feature"] for f in body["top_features"]] == [
         "login frequency", "customer tenure", "NPS score",
     ]
+    assert body["historical_churn_rate"] == 0.0118
+    assert body["tier_thresholds"] == {"Critical": 0.0472, "High": 0.0236, "Medium": 0.0118}
 
 
 @pytest.mark.asyncio
@@ -243,3 +247,16 @@ async def test_recommendation_export_lists_every_action_by_priority(client):
     assert response.status_code == 200
     assert [row["customer_id"] for row in rows] == ["exp_high", "exp_low"]
     assert rows[0]["reasoning"] == "'-reasoning that starts with a minus"
+
+
+@pytest.mark.asyncio
+async def test_distribution_lists_every_tier_even_when_one_is_empty(client):
+    """Tiers follow absolute risk, so a healthy base can leave one empty."""
+    workspace, headers = await create_workspace_with_token(client, "Tier Gaps")
+    _seed_export_data(workspace["id"])
+
+    body = (await client.get("/api/churn/distribution", headers=headers)).json()
+
+    assert [(tier["risk_tier"], tier["count"]) for tier in body] == [
+        ("Critical", 1), ("High", 0), ("Medium", 0), ("Low", 1),
+    ]
