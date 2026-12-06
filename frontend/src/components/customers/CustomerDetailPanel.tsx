@@ -144,9 +144,11 @@ export default function CustomerDetailPanel({
                   {data.recommendation.reasoning}
                 </p>
                 <p className="mt-2 text-xs text-[var(--color-text-tertiary)]">
-                  {data.recommendation.recommended_owner} via {humanize(data.recommendation.recommended_channel)},
-                  {' '}{humanize(data.recommendation.target_timeframe).toLowerCase()} &middot; urgency{' '}
-                  {Math.round(data.recommendation.urgency_score)}/100
+                  {/* Monitor-only actions carry placeholder owner and channel values. */}
+                  {data.recommendation.recommended_owner.toLowerCase() === 'none'
+                    ? 'No outreach needed'
+                    : `${data.recommendation.recommended_owner} via ${humanize(data.recommendation.recommended_channel)}, ${humanize(data.recommendation.target_timeframe).toLowerCase()}`}
+                  {' '}&middot; urgency {Math.round(data.recommendation.urgency_score)}/100
                 </p>
               </Section>
             )}
