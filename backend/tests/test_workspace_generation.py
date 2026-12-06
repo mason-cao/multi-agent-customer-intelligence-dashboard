@@ -418,3 +418,115 @@ async def test_cancel_requires_access_to_the_workspace(client):
     response = await client.post(f"/api/workspaces/{ws['id']}/cancel")
 
     assert response.status_code == 401
+
+
+def test_finished_setup_leaves_no_write_ahead_log_behind():
+    """SQLite keeps the WAL at its largest size, which after a setup is as large
+    as the data itself; a finished workspace should take its real size only."""
+    from app.db.workspace_db import get_workspace_db_path
+    from app.services import workspace_generator as generator
+    from app.services.workspace_manager import create_workspace, get_workspace
+
+    workspace = create_workspace("Compact", "velocity_saas", customer_count=100, seed=3)
+
+    generator._run_generation(workspace.id)
+
+    assert get_workspace(workspace.id).status == "ready"
+    wal = get_workspace_db_path(workspace.id).with_name(f"{workspace.id}.db-wal")
+    assert not wal.exists() or wal.stat().st_size == 0
+
+
+def test_failed_setup_deletes_its_partial_data(monkeypatch):
+    """A half-written database only takes space; removing it first also frees
+    room to record the failure when the disk filled up."""
+    import app.services.data_generation.dataset as dataset
+    from app.db.workspace_db import get_workspace_db_path
+    from app.services import workspace_generator as generator
+    from app.services.workspace_manager import create_workspace, get_workspace
+
+    def partial_then_full(target_engine, on_stage, **_kwargs):
+        from sqlalchemy import text as sql
+        on_stage(1, "customers")
+        with target_engine.begin() as connection:
+            connection.execute(sql("CREATE TABLE partial (value TEXT)"))
+        raise sqlite3.OperationalError("database or disk is full")
+
+    workspace = create_workspace("Partial", "velocity_saas")
+    monkeypatch.setattr(dataset, "generate_dataset", partial_then_full)
+
+    generator._run_generation(workspace.id)
+
+    assert get_workspace(workspace.id).status == "failed"
+    assert not get_workspace_db_path(workspace.id).exists()
+
+
+@pytest.mark.asyncio
+async def test_setup_that_cannot_fit_is_refused_before_it_starts(client, monkeypatch):
+    import app.services.workspace_generator as generator
+    import app.services.workspace_manager as workspace_manager
+
+    monkeypatch.setattr(generator, "_run_generation", lambda _workspace_id: None)
+    created = await client.post("/api/workspaces", headers=ADMIN_HEADERS, json={
+        "name": "Too Big", "scenario": "velocity_saas", "customer_count": 10000,
+    })
+    workspace_id = created.json()["id"]
+    monkeypatch.setattr(
+        workspace_manager, "disk_usage", lambda _path: SimpleNamespace(free=300 * 2**20),
+    )
+
+    refused = await client.post(f"/api/workspaces/{workspace_id}/generate", headers=ADMIN_HEADERS)
+
+    assert refused.status_code == 507
+    assert "MB" in refused.json()["detail"]
+    status = await client.get(f"/api/workspaces/{workspace_id}", headers=ADMIN_HEADERS)
+    assert status.json()["status"] == "created"
+
+    # The refusal holds no generation slot.
+    monkeypatch.setattr(
+        workspace_manager, "disk_usage", lambda _path: SimpleNamespace(free=4 * 2**30),
+    )
+    started = await client.post(f"/api/workspaces/{workspace_id}/generate", headers=ADMIN_HEADERS)
+    assert started.status_code == 202
+
+
+def test_regeneration_counts_the_space_its_old_data_frees(monkeypatch):
+    import app.services.workspace_manager as workspace_manager
+    from app.db.workspace_db import ensure_workspace_dirs, get_workspace_db_path
+    from app.services.workspace_manager import (
+        create_workspace,
+        setup_storage_shortfall,
+        update_workspace_status,
+    )
+
+    workspace = create_workspace("Room", "velocity_saas", customer_count=100)
+    update_workspace_status(workspace.id, "ready")
+    ensure_workspace_dirs()
+    get_workspace_db_path(workspace.id).write_bytes(b"x" * 2**20)
+    monkeypatch.setattr(workspace_manager, "SETUP_PEAK_BYTES_PER_CUSTOMER", 2**14)
+    monkeypatch.setattr(workspace_manager, "SETUP_HEADROOM_BYTES", 0)
+    monkeypatch.setattr(workspace_manager, "FINISHED_BYTES_PER_CUSTOMER", 0)
+    monkeypatch.setattr(settings, "min_data_volume_free_bytes", 0, raising=False)
+    # Needs 1.6 MB; 1 MB is free and the old database frees another 1 MB.
+    monkeypatch.setattr(workspace_manager, "disk_usage", lambda _path: SimpleNamespace(free=2**20))
+
+    assert setup_storage_shortfall(workspace_manager.get_workspace(workspace.id)) is None
+
+    get_workspace_db_path(workspace.id).unlink()
+    assert setup_storage_shortfall(workspace_manager.get_workspace(workspace.id)) is not None
+
+
+def test_cleared_workspace_says_its_data_was_removed_for_space():
+    from app.schemas.workspace import WorkspaceResponse
+    from app.services.workspace_manager import (
+        create_workspace,
+        get_workspace,
+        mark_pruned_workspaces_failed,
+        update_workspace_status,
+    )
+
+    workspace = create_workspace("Cleared", "velocity_saas")
+    update_workspace_status(workspace.id, "ready", stage_index=16, total_stages=16)
+    mark_pruned_workspaces_failed([workspace.id])
+
+    message = WorkspaceResponse.model_validate(get_workspace(workspace.id)).user_message
+    assert message == "This workspace's data was cleared to free storage space. You can set it up again."

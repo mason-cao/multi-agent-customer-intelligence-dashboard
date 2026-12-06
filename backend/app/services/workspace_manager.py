@@ -97,6 +97,56 @@ def init_metadata_db():
                 conn.execute(text(f"ALTER TABLE workspaces ADD COLUMN {column} {column_type}"))
 
 
+# Disk a setup needs, measured on generated data: about 75 KB per customer at
+# its peak, while the data is written in one transaction and the write-ahead
+# log holds a second copy, and 40 KB once the log is truncated. Imported data is
+# already on disk, so only the agents' output is added.
+SETUP_PEAK_BYTES_PER_CUSTOMER = 80 * 1024
+FINISHED_BYTES_PER_CUSTOMER = 42 * 1024
+IMPORTED_SETUP_BYTES_PER_CUSTOMER = 10 * 1024
+# Room for metadata writes while the volume is at its fullest.
+SETUP_HEADROOM_BYTES = 16 * 1024 * 1024
+
+
+def setup_storage_shortfall(ws: Workspace) -> Optional[str]:
+    """Why setting up `ws` would not fit on the data volume, or None if it fits.
+
+    Checked before a setup starts. One that runs out of space midway fails
+    anyway, and the cleanup that follows a full volume deletes other
+    workspaces' data.
+    """
+    customers = ws.customer_count or 0
+    if ws.scenario == IMPORTED_SCENARIO:
+        peak = finished = customers * IMPORTED_SETUP_BYTES_PER_CUSTOMER
+    else:
+        peak = customers * SETUP_PEAK_BYTES_PER_CUSTOMER
+        finished = customers * FINISHED_BYTES_PER_CUSTOMER
+    # Afterwards the volume should still hold its reserve, or the next setup
+    # would begin by pruning.
+    needed = max(peak + SETUP_HEADROOM_BYTES, finished + settings.min_data_volume_free_bytes)
+
+    ensure_workspace_dirs()
+    available = disk_usage(workspace_db.WORKSPACES_DIR).free
+    if ws.scenario != IMPORTED_SCENARIO:
+        # Regenerating deletes the old database before writing the new one.
+        available += sum(
+            path.stat().st_size
+            for path in _workspace_database_bundle_paths(get_workspace_db_path(ws.id))
+            if path.exists()
+        )
+    if available >= needed:
+        return None
+    advice = (
+        "Delete a workspace to make room."
+        if ws.scenario == IMPORTED_SCENARIO
+        else "Delete a workspace or set this one up with fewer customers."
+    )
+    return (
+        f"This workspace needs about {needed // 2**20:,} MB of free storage to set up, "
+        f"and {available // 2**20:,} MB is available. {advice}"
+    )
+
+
 def _workspace_database_bundle_paths(db_path: Path) -> list[Path]:
     """Return the SQLite database file, its sidecars, and the import marker."""
     return [
@@ -124,6 +174,12 @@ def _remove_workspace_database(workspace_id: str) -> None:
     dispose_workspace_engine(workspace_id)
     for path in _workspace_database_bundle_paths(get_workspace_db_path(workspace_id)):
         path.unlink(missing_ok=True)
+
+
+def discard_generated_data(workspace_id: str) -> None:
+    """Delete a generated workspace's database after a setup that did not
+    finish. The data is incomplete, and regenerating rebuilds it anyway."""
+    _remove_workspace_database(workspace_id)
 
 
 def prune_workspace_data_for_free_space(
@@ -167,10 +223,17 @@ def prune_workspace_data_for_free_space(
                 removed_any = True
             except FileNotFoundError:
                 continue
+        free_bytes = disk_usage(workspaces_dir).free
         if removed_any:
             deleted_workspace_ids.append(db_path.stem)
+            logger.warning(
+                "workspace_data_pruned",
+                workspace_id=db_path.stem,
+                free_bytes=free_bytes,
+                target_free_bytes=target_free_bytes,
+            )
 
-        if disk_usage(workspaces_dir).free >= target_free_bytes:
+        if free_bytes >= target_free_bytes:
             break
 
     return deleted_workspace_ids

@@ -113,6 +113,8 @@ class WorkspaceResponse(BaseModel):
             return "Setup was cancelled. You can start it again."
         if msg.startswith("Timeout"):
             return "This workspace took too long to set up. You can try again."
+        if msg.startswith("Workspace data was pruned"):
+            return "This workspace's data was cleared to free storage space. You can set it up again."
         if self.stage_index and self.stage_index < FIRST_AGENT_STAGE:
             return "Something went wrong while generating company data. You can try again."
         return "Something went wrong while setting up this workspace. You can try again."

@@ -364,7 +364,8 @@ The `QueryAgent` uses strict intent classification + whitelisted SQL patterns. N
 - When the demo pool fills, admission deletes failed demos first, then the oldest completed demos, including their SQLite files and sidecars; quota cleanup never deletes owner/legacy records or live generation workers
 - Demo admission, quota cleanup, and generation start share a process lock so concurrent requests cannot overfill the pool or reclaim a demo being regenerated
 - `MAX_CONCURRENT_GENERATIONS` limits simultaneous background generation jobs
-- Generation start requests return `429` when capacity is reached
+- Generation start requests return `429` when capacity is reached, and `507` when the setup would not fit on the data volume: about 80 KB per generated customer at peak, while the data is written in one transaction and the write-ahead log holds a second copy, plus the free-space reserve afterwards
+- A finished setup truncates its write-ahead log, which SQLite otherwise keeps at its largest size; a failed setup deletes its partial database
 - Startup reconciliation marks interrupted `generating` workspaces as failed with a retryable message
 - `MAX_DEMO_STARTS_PER_HOUR` caps public demo starts across all visitors, and demos younger than `DEMO_MIN_AGE_MINUTES` are never reclaimed
 - Wrong owner passcodes and setup codes are throttled after `OWNER_AUTH_MAX_GUESSES` distinct guesses per `OWNER_AUTH_WINDOW_SECONDS`; these limits are global because proxies hide client addresses

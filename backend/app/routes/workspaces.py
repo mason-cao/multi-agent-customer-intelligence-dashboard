@@ -62,6 +62,7 @@ _START_REFUSAL_STATUS = {
     GenerationStartStatus.NOT_FOUND: 404,
     GenerationStartStatus.INVALID_STATUS: 409,
     GenerationStartStatus.CAPACITY_REACHED: 429,
+    GenerationStartStatus.INSUFFICIENT_STORAGE: 507,
 }
 
 
@@ -198,6 +199,11 @@ def create_public_synthetic_workspace():
             delete_workspace(ws.id)
             if result.status == GenerationStartStatus.CAPACITY_REACHED:
                 raise HTTPException(status_code=429, detail=result.detail)
+            if result.status == GenerationStartStatus.INSUFFICIENT_STORAGE:
+                raise HTTPException(
+                    status_code=507,
+                    detail="The demo server is short on storage right now. Try again later.",
+                )
             raise HTTPException(
                 status_code=500,
                 detail="We couldn't start the demo workspace. Try again.",

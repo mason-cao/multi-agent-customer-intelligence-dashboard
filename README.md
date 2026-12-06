@@ -228,7 +228,8 @@ Production checklist:
 - Set `PUBLIC_SYNTHETIC_ACCESS=false` when public visitors should not be able to start demo workspaces.
 - Set `CORS_ORIGINS` to the exact frontend origin.
 - Keep the Railway data volume mounted and backed up. The container starts as root only long enough to give the volume to its `app` user, then runs the API as that user.
-- `MIN_DATA_VOLUME_FREE_BYTES` defaults to `67108864` (64 MiB); set it lower or to `0` to disable startup pruning of oldest workspace database files.
+- Size the volume for the workspaces you keep. A generated workspace takes about 40 KB per customer once set up and up to 80 KB while it is being set up, so a 10,000-customer workspace needs about 800 MB free to start and about 400 MB after. A setup that would not fit is refused with the space it needs, before anything is written.
+- `MIN_DATA_VOLUME_FREE_BYTES` defaults to `67108864` (64 MiB). When free space falls below it, at startup or before a setup, the oldest generated workspace databases are deleted until it is restored, and those workspaces say their data was cleared. Set it to `0` to disable this.
 - Keep Vercel security headers in `frontend/vercel.json` aligned with backend API origin.
 - Rotate workspace tokens when access should be revoked.
 

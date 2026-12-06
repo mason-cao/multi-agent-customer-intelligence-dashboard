@@ -20,22 +20,27 @@ from enum import Enum
 
 import structlog
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 
 from app.config import settings
 from app.db.workspace_db import (
     ensure_workspace_dirs,
     get_workspace_engine,
     get_workspace_sessionmaker,
+    truncate_workspace_wal,
 )
 from app.models.workspace import Workspace
 from app.services.pipeline import TOTAL_STAGES, AgentSpec, execute_pipeline
 from app.services.workspace_manager import (
     IMPORTED_SCENARIO,
     INITIAL_STAGE,
+    discard_generated_data,
     get_workspace,
     prepare_for_regeneration,
+    setup_storage_shortfall,
     update_workspace_status,
 )
+from app.utils.error_handling import is_storage_full_error
 
 logger = structlog.get_logger(__name__)
 
@@ -59,6 +64,7 @@ class GenerationStartStatus(str, Enum):
     NOT_FOUND = "not_found"
     INVALID_STATUS = "invalid_status"
     CAPACITY_REACHED = "capacity_reached"
+    INSUFFICIENT_STORAGE = "insufficient_storage"
     START_FAILED = "start_failed"
 
 
@@ -195,6 +201,9 @@ def start_generation(workspace_id: str) -> GenerationStartResult:
                 GenerationStartStatus.CAPACITY_REACHED,
                 "Generation capacity reached. Try again later.",
             )
+        shortfall = setup_storage_shortfall(ws)
+        if shortfall:
+            return GenerationStartResult(GenerationStartStatus.INSUFFICIENT_STORAGE, shortfall)
         _ACTIVE_GENERATIONS.add(workspace_id)
         _CANCEL_REQUESTS[workspace_id] = threading.Event()
 
@@ -324,6 +333,11 @@ def _run_generation(workspace_id: str):
             if outcome.message:
                 warnings.append(outcome.message)
         _check_timeout()
+        try:
+            truncate_workspace_wal(workspace_id)
+        except OperationalError:
+            # The data is complete; an oversized log only costs disk space.
+            logger.warning("workspace_wal_not_truncated", workspace_id=workspace_id, exc_info=True)
 
         # Guard: if poll-side timeout already marked this failed, don't override
         ws_final = get_workspace(workspace_id)
@@ -347,10 +361,21 @@ def _run_generation(workspace_id: str):
             logger.info("generation_cancelled", workspace_id=workspace_id)
         else:
             logger.exception("generation_failed", workspace_id=workspace_id)
-        update_workspace_status(
-            workspace_id, "failed",
-            error_message=_stored_failure_message(exc),
-        )
+        failed_ws = get_workspace(workspace_id)
+        if failed_ws and failed_ws.scenario != IMPORTED_SCENARIO:
+            # A half-written database only takes space. When the volume filled
+            # up, deleting it is also what makes room to record the failure.
+            discard_generated_data(workspace_id)
+        try:
+            update_workspace_status(
+                workspace_id, "failed",
+                error_message=_stored_failure_message(exc),
+            )
+        except OperationalError as store_exc:
+            if not is_storage_full_error(store_exc):
+                raise
+            # Restart reconciliation marks it failed once there is room.
+            logger.error("generation_failure_not_recorded", workspace_id=workspace_id)
 
 
 def _stored_failure_message(exc: Exception) -> str:

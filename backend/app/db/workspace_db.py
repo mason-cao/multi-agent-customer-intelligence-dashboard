@@ -88,6 +88,16 @@ def get_workspace_session(workspace_id: str):
     return get_workspace_sessionmaker(workspace_id)()
 
 
+def truncate_workspace_wal(workspace_id: str) -> None:
+    """Fold the write-ahead log into the database and empty it.
+
+    SQLite reuses the log but never shrinks it, so after a setup it would stay
+    as large as the data written, doubling the workspace's size on disk.
+    """
+    with get_workspace_engine(workspace_id).connect() as connection:
+        connection.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
+
+
 def dispose_workspace_engine(workspace_id: str):
     """Evict a workspace engine and close its pooled connections."""
     with _ENGINE_LOCK:

@@ -240,3 +240,18 @@ async def test_demo_starts_are_capped_per_hour(client, monkeypatch):
     assert third.status_code == 429
     assert int(third.headers["Retry-After"]) > 0
     assert len(list_all_workspace_records()) == 2
+
+
+@pytest.mark.asyncio
+async def test_demo_says_so_when_the_server_is_short_on_storage(client, monkeypatch):
+    import app.services.workspace_manager as workspace_manager
+
+    before = {record.id for record in list_all_workspace_records()}
+    # No demo fits, without starving the shared test volume into pruning.
+    monkeypatch.setattr(workspace_manager, "SETUP_PEAK_BYTES_PER_CUSTOMER", 2**40)
+
+    response = await client.post("/api/workspaces/synthetic")
+
+    assert response.status_code == 507
+    assert "storage" in response.json()["detail"]
+    assert {record.id for record in list_all_workspace_records()} == before
