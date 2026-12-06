@@ -91,10 +91,10 @@ class WorkspaceResponse(BaseModel):
     def _serialize_utc(self, value: Optional[datetime]) -> Optional[str]:
         """Emit ISO-8601 with an explicit UTC marker.
 
-        SQLite returns naive datetimes (stored as UTC). Without a timezone
-        marker, the browser's `new Date(...)` parses them as *local* time,
-        which inflated the generation elapsed counter by the client's UTC
-        offset (the "60m 6s" bug). Treat naive values as UTC and append "Z".
+        SQLite returns naive datetimes, stored as UTC. A browser's
+        `new Date(...)` reads a timestamp without a zone as local time, which
+        would shift the elapsed-time counter by the viewer's UTC offset, so
+        naive values are marked as UTC with a trailing "Z".
         """
         if value is None:
             return None
@@ -152,3 +152,23 @@ class ScenarioResponse(BaseModel):
     description: str
     churn_rate: float
     profile: str
+
+
+class WorkspaceImportResponse(WorkspaceCreateResponse):
+    # What the import could not provide, such as a table that was not uploaded.
+    notes: list[str] = []
+
+
+class ImportColumnSpec(BaseModel):
+    name: str
+    type: Literal["text", "date", "timestamp", "number", "integer", "flag"]
+    required: bool
+    description: str
+
+
+class ImportTableSpec(BaseModel):
+    table: str
+    file: str
+    required: bool
+    description: str
+    columns: list[ImportColumnSpec]

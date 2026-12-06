@@ -41,6 +41,10 @@ logger = structlog.get_logger(__name__)
 
 OWNER_WORKSPACE_SOURCE = "owner"
 DEMO_WORKSPACE_SOURCE = "demo"
+# Built from uploaded CSVs rather than generated; there is no seed to rebuild it.
+IMPORTED_SCENARIO = "imported"
+# Beside an imported workspace database: storage pruning must never delete it.
+_IMPORT_MARKER_SUFFIX = ".imported"
 
 INITIAL_STAGE = "Initializing workspace"
 
@@ -94,13 +98,24 @@ def init_metadata_db():
 
 
 def _workspace_database_bundle_paths(db_path: Path) -> list[Path]:
-    """Return the SQLite database file and possible sidecar files."""
+    """Return the SQLite database file, its sidecars, and the import marker."""
     return [
         db_path,
         db_path.with_name(f"{db_path.name}-wal"),
         db_path.with_name(f"{db_path.name}-shm"),
         db_path.with_name(f"{db_path.name}-journal"),
+        db_path.with_name(f"{db_path.name}{_IMPORT_MARKER_SUFFIX}"),
     ]
+
+
+def mark_imported_data(workspace_id: str) -> None:
+    """Flag a workspace database as uploaded data that cannot be regenerated.
+
+    A file beside the database rather than a metadata column, because pruning
+    runs when the disk is full and may not be able to open SQLite at all.
+    """
+    db_path = get_workspace_db_path(workspace_id)
+    db_path.with_name(f"{db_path.name}{_IMPORT_MARKER_SUFFIX}").touch()
 
 
 def _remove_workspace_database(workspace_id: str) -> None:
@@ -140,6 +155,9 @@ def prune_workspace_data_for_free_space(
     deleted_workspace_ids: list[str] = []
 
     for db_path in db_files:
+        # Uploaded data has no seed to rebuild it from; never trade it for space.
+        if db_path.with_name(f"{db_path.name}{_IMPORT_MARKER_SUFFIX}").exists():
+            continue
         if is_valid_workspace_id(db_path.stem):
             dispose_workspace_engine(db_path.stem)
         removed_any = False
@@ -333,6 +351,7 @@ def create_workspace(
     include_outage: Optional[bool] = None,
     scenario_description: Optional[str] = None,
     source: str = OWNER_WORKSPACE_SOURCE,
+    company_name: Optional[str] = None,
 ) -> Workspace:
     """Create a new workspace record in the metadata database.
 
@@ -345,6 +364,8 @@ def create_workspace(
         name, scenario, industry, customer_count, seed,
         churn_rate, include_outage, scenario_description,
     )
+    if company_name:
+        config["company_name"] = company_name
 
     workspace = Workspace(
         id=uuid.uuid4().hex[:12],
@@ -390,19 +411,23 @@ def validate_workspace_access_token(workspace_id: str, access_token: str) -> boo
 def prepare_for_regeneration(workspace_id: str) -> bool:
     """Reset a workspace for regeneration by deleting its stale database.
 
-    Returns False if the workspace doesn't exist. The status flips first so
-    dashboard requests get "still being set up" instead of a missing database.
+    An imported workspace keeps its database: the uploaded data is the
+    workspace, and regenerating reruns the agents on it. Returns False if the
+    workspace doesn't exist. The status flips first so dashboard requests get
+    "still being set up" instead of a missing database.
     """
-    if not update_workspace_status(
+    ws = update_workspace_status(
         workspace_id,
         status="generating",
         current_stage=INITIAL_STAGE,
         stage_index=0,
         total_stages=TOTAL_STAGES,
-    ):
+    )
+    if not ws:
         return False
 
-    _remove_workspace_database(workspace_id)
+    if ws.scenario != IMPORTED_SCENARIO:
+        _remove_workspace_database(workspace_id)
     return True
 
 

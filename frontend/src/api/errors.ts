@@ -27,3 +27,10 @@ export function getApiErrorStatus(error: unknown): number | undefined {
 export function getApiErrorDetail(error: unknown): string | null {
   return error instanceof ApiError ? getErrorDetail(error.data) : null;
 }
+
+/** The raw `detail` of an API error, for responses that send a structured list. */
+export function getApiErrorDetailList<T>(error: unknown): T[] | null {
+  if (!(error instanceof ApiError) || !error.data || typeof error.data !== 'object') return null;
+  const { detail } = error.data as { detail?: unknown };
+  return Array.isArray(detail) ? (detail as T[]) : null;
+}

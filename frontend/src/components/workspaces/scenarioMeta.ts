@@ -1,4 +1,4 @@
-import { Building2, Rocket, BarChart3, Heart, Sliders, Sparkles } from 'lucide-react';
+import { Building2, Rocket, BarChart3, Heart, Sliders, Sparkles, Upload } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { PALETTE } from '../../utils/colors';
 
@@ -52,6 +52,13 @@ const SCENARIO_META: Record<string, ScenarioMeta> = {
     iconBg: 'bg-accent-cyan/15',
     accentText: 'text-accent-cyan',
     barGradient: 'from-accent-cyan to-accent-cyan/30',
+  },
+  imported: {
+    icon: Upload,
+    accentHex: PALETTE.success,
+    iconBg: 'bg-success/15',
+    accentText: 'text-success',
+    barGradient: 'from-success to-success/30',
   },
 };
 

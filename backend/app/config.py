@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     max_demo_starts_per_hour: int = 20
     # A demo this young is never reclaimed to make room for another.
     demo_min_age_minutes: int = 120
+    # Largest CSV workspace import accepted, all files together.
+    max_import_megabytes: float = 50
 
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8"}
 

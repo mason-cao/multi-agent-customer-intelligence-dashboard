@@ -31,9 +31,9 @@ export default function ListView({
         Workspaces
       </h2>
       <p className="mt-3 max-w-xl text-sm leading-relaxed text-[rgba(255,255,255,0.40)]">
-        Create company workspaces with realistic synthetic data. Each
-        workspace runs an 8-agent intelligence pipeline that generates behavioral
-        profiles, segments, churn predictions, and executive insights.
+        Each workspace holds one company: a generated one, or your own customers
+        imported from CSV. Eight agents then work out behavior, segments, churn
+        risk, and next actions, and explain each result.
       </p>
       <div className="mt-6 flex flex-wrap gap-3">
         <button

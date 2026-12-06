@@ -3,9 +3,13 @@
 import math
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import UploadFile
 
 from app.config import get_admin_api_token, settings
 from app.schemas.workspace import (
+    ImportTableSpec,
+    WorkspaceImportResponse,
     OwnerAccessCreate,
     OwnerAccessStatusResponse,
     ScenarioResponse,
@@ -29,6 +33,8 @@ from app.services.owner_access import (
     create_owner_passcode,
     owner_passcode_configured,
 )
+from app.services.data_import import TABLES as IMPORT_TABLES
+from app.services.data_import import ImportRejected, import_spec, import_workspace
 from app.services.scenarios import SCENARIOS
 from app.services.workspace_generator import GenerationStartStatus
 from app.services.workspace_manager import (
@@ -205,6 +211,65 @@ def create_public_synthetic_workspace():
             )
         started_ws.access_token = ws.access_token
         return WorkspaceCreateResponse.model_validate(started_ws)
+
+
+@router.get("/import/spec", response_model=list[ImportTableSpec])
+@handle_errors("get_import_spec")
+def get_import_spec():
+    """The CSV files and columns a workspace import accepts."""
+    return import_spec()
+
+
+@router.post("/import", response_model=WorkspaceImportResponse, status_code=201)
+@handle_errors("import_workspace")
+async def import_workspace_from_csv(request: Request, _: None = Depends(require_admin_token)):
+    """Create a workspace from uploaded CSV files and start the agents on it.
+
+    Multipart fields: name, optional company_name, and one file per source
+    table (customers is required). The size is checked before the body is
+    parsed; validation reports every problem at once with a 422.
+    """
+    limit = int(settings.max_import_megabytes * 1024 * 1024)
+    too_large = HTTPException(
+        status_code=413,
+        detail=f"Uploads are limited to {settings.max_import_megabytes:g} MB in total.",
+    )
+    try:
+        declared = int(request.headers["content-length"])
+    except (KeyError, ValueError):
+        raise HTTPException(status_code=411, detail="Uploads must declare their size.")
+    if declared > limit:
+        raise too_large
+
+    form = await request.form(max_files=len(IMPORT_TABLES) + 2, max_fields=10)
+    name = str(form.get("name") or "").strip()
+    if not 1 <= len(name) <= 80:
+        raise HTTPException(status_code=422, detail="A workspace name of 1 to 80 characters is required.")
+    company_name = str(form.get("company_name") or "").strip()[:80] or None
+    files = {
+        key: await value.read()
+        for key, value in form.multi_items() if isinstance(value, UploadFile)
+    }
+    if sum(len(data) for data in files.values()) > limit:
+        raise too_large
+
+    await run_in_threadpool(recover_data_volume_space)
+    if len(await run_in_threadpool(list_workspaces)) >= settings.max_workspaces:
+        raise HTTPException(status_code=409, detail="Workspace limit reached.")
+    try:
+        ws, notes = await run_in_threadpool(import_workspace, name, company_name, files)
+    except ImportRejected as rejected:
+        raise HTTPException(
+            status_code=422, detail=[problem.as_dict() for problem in rejected.problems],
+        )
+
+    result = await run_in_threadpool(workspace_generator.start_generation, ws.id)
+    if result.status != GenerationStartStatus.STARTED:
+        notes.append(f"Analysis has not started: {result.detail} Start it from the workspace list.")
+    started = await run_in_threadpool(get_workspace, ws.id)
+    started.access_token = ws.access_token
+    response = WorkspaceImportResponse.model_validate(started)
+    return response.model_copy(update={"notes": notes})
 
 
 @router.get("/owner-access", response_model=OwnerAccessStatusResponse)

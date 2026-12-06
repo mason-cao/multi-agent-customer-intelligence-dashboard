@@ -1,7 +1,8 @@
 import { useId } from 'react';
-import { ArrowRight, Loader2, AlertTriangle, CheckCircle2, ChevronLeft, Sliders, Sparkles } from 'lucide-react';
-import type { Scenario } from '../../types/workspace';
+import { ArrowRight, Loader2, AlertTriangle, CheckCircle2, ChevronLeft, Sliders, Sparkles, Upload } from 'lucide-react';
+import type { Scenario, Workspace } from '../../types/workspace';
 import ScenarioCard from './ScenarioCard';
+import ImportForm from './ImportForm';
 
 const INDUSTRIES = [
   'Technology', 'Healthcare', 'Finance', 'Retail',
@@ -28,6 +29,7 @@ export default function CreateView({
   onChangeDescription,
   onCreate,
   onRandomCreate,
+  onImported,
   onBack,
 }: {
   scenarios: Scenario[];
@@ -49,9 +51,11 @@ export default function CreateView({
   onChangeDescription: (s: string) => void;
   onCreate: () => void;
   onRandomCreate: () => void;
+  onImported: (workspace: Workspace) => void;
   onBack: () => void;
 }) {
   const isCustom = selectedScenario === 'custom';
+  const isImport = selectedScenario === 'import';
   const customNameId = useId();
   const customCountId = useId();
   const customChurnId = useId();
@@ -160,7 +164,38 @@ export default function CreateView({
             </div>
           </div>
         </button>
+
+        <button
+          type="button"
+          aria-pressed={isImport}
+          onClick={() => onSelectScenario('import')}
+          className={`animate-fade-in-up stagger-${Math.min(scenarios.length + 3, 6)} glass glass-hover group rounded-xl border p-6 text-left transition-all duration-300 ${
+            isImport
+              ? 'border-[var(--color-primary-400)] shadow-[0_0_20px_rgba(129,140,248,0.12),inset_0_0_0_1px_rgba(129,140,248,0.10)]'
+              : 'border-[rgba(255,255,255,0.08)] hover:-translate-y-0.5'
+          }`}
+        >
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-success/10 ring-1 ring-success/15 transition-colors group-hover:bg-success/15">
+              <Upload className="h-5 w-5 text-success" />
+            </div>
+            <div className="flex-1">
+              <h3 className="text-sm font-semibold text-white">
+                Import Your Data
+              </h3>
+              <p className="mt-0.5 text-xs text-[rgba(255,255,255,0.38)]">
+                CSV upload
+              </p>
+              <p className="mt-2 text-[13px] leading-relaxed text-[rgba(255,255,255,0.45)]">
+                Analyze your own customers, orders, usage, and feedback with
+                the same agents.
+              </p>
+            </div>
+          </div>
+        </button>
       </div>
+
+      {isImport && <ImportForm onImported={onImported} />}
 
       {isCustom && (
         <div className="glass mt-8 animate-fade-in space-y-5 p-6">
@@ -304,7 +339,7 @@ export default function CreateView({
         </div>
       )}
 
-      {selectedScenario && !isCustom && (
+      {selectedScenario && !isCustom && !isImport && (
         <div className="mt-8 animate-fade-in">
           <label htmlFor={workspaceNameId} className="block text-xs font-semibold uppercase tracking-wide text-[rgba(255,255,255,0.45)]">
             Workspace Name
@@ -320,7 +355,7 @@ export default function CreateView({
         </div>
       )}
 
-      {errorMessage && (
+      {errorMessage && !isImport && (
         <div className="mt-4 rounded-lg border border-danger/30 bg-danger/10 p-3">
           <p className="flex items-center gap-2 text-sm text-[var(--color-danger)]">
             <AlertTriangle className="h-4 w-4 flex-shrink-0" />
@@ -329,7 +364,7 @@ export default function CreateView({
         </div>
       )}
 
-      <div className="mt-8">
+      {!isImport && <div className="mt-8">
         <button
           type="button"
           onClick={onCreate}
@@ -348,7 +383,7 @@ export default function CreateView({
             </>
           )}
         </button>
-      </div>
+      </div>}
     </div>
   );
 }

@@ -30,6 +30,7 @@ from app.db.workspace_db import (
 from app.models.workspace import Workspace
 from app.services.pipeline import TOTAL_STAGES, AgentSpec, execute_pipeline
 from app.services.workspace_manager import (
+    IMPORTED_SCENARIO,
     INITIAL_STAGE,
     get_workspace,
     prepare_for_regeneration,
@@ -78,9 +79,9 @@ class GenerationStartResult:
 def generation_timeout_seconds(customer_count: int) -> int:
     """Generous timeout budget that scales with workspace size.
 
-    Data generation and the ML/SHAP agents grow with customer count, so a
-    fixed 5-minute cap killed legitimate large runs. Floor of 15 minutes,
-    plus ~0.25s per customer, so a 5k workspace gets ~30 minutes.
+    Data generation and the ML/SHAP agents take longer as customer count
+    grows, so the budget does too: at least 15 minutes, plus about 0.25s per
+    customer, which gives a 5,000-customer workspace about 30 minutes.
     """
     return max(900, 600 + int((customer_count or 0) * 0.25))
 
@@ -279,26 +280,29 @@ def _run_generation(workspace_id: str):
                 total_stages=TOTAL_STAGES,
             )
 
-        # Imported on first use: this pulls in pandas, numpy, and Faker, which
-        # the API process does not need just to boot and serve requests.
-        from app.services.data_generation.dataset import generate_dataset
+        # An imported workspace already holds its source data; only the
+        # agents run.
+        if config.get("scenario") != IMPORTED_SCENARIO:
+            # Imported on first use: this pulls in pandas, numpy, and Faker,
+            # which the API process does not need just to boot and serve requests.
+            from app.services.data_generation.dataset import generate_dataset
 
-        seed = config.get("seed")
-        if seed is None:
-            seed = 42
+            seed = config.get("seed")
+            if seed is None:
+                seed = 42
 
-        generate_dataset(
-            target_engine=ws_engine,
-            customer_count=config.get("customer_count", 5000),
-            churn_rate=config.get("churn_rate", 0.15),
-            primary_industry=config.get("industry"),
-            seed=seed,
-            on_stage=on_data_stage,
-            include_outage=config.get("include_outage", True),
-            checkpoint=_check_timeout,
-        )
+            generate_dataset(
+                target_engine=ws_engine,
+                customer_count=config.get("customer_count", 5000),
+                churn_rate=config.get("churn_rate", 0.15),
+                primary_industry=config.get("industry"),
+                seed=seed,
+                on_stage=on_data_stage,
+                include_outage=config.get("include_outage", True),
+                checkpoint=_check_timeout,
+            )
 
-        _write_workspace_context(ws_engine, config)
+            _write_workspace_context(ws_engine, config)
 
         warnings: list[str] = []
 

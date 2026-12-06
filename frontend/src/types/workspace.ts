@@ -68,3 +68,32 @@ export interface CreateOwnerAccessInput {
   /** One-time code from the server log, required for first-run setup. */
   setupCode: string;
 }
+
+export interface ImportColumnSpec {
+  name: string;
+  type: 'text' | 'date' | 'timestamp' | 'number' | 'integer' | 'flag';
+  required: boolean;
+  description: string;
+}
+
+/** One CSV file a workspace import accepts. */
+export interface ImportTableSpec {
+  table: string;
+  file: string;
+  required: boolean;
+  description: string;
+  columns: ImportColumnSpec[];
+}
+
+/** A validation problem in an upload; rows are CSV line numbers. */
+export interface ImportProblem {
+  table: string;
+  message: string;
+  rows: number[];
+}
+
+export interface WorkspaceImportResult extends Workspace {
+  access_token: string;
+  /** What the upload could not provide, such as a skipped optional file. */
+  notes: string[];
+}

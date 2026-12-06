@@ -9,6 +9,8 @@ import type {
   Scenario,
   CreateWorkspaceInput,
   CreateOwnerAccessInput,
+  ImportTableSpec,
+  WorkspaceImportResult,
 } from '../types/workspace';
 
 
@@ -99,6 +101,24 @@ export function useGenerateWorkspace() {
       queryClient.invalidateQueries({ queryKey: ['workspaces', workspaceId] });
       queryClient.invalidateQueries({ queryKey: ['workspaces'] });
       clearDashboardQueries(queryClient, workspaceId);
+    },
+  });
+}
+
+export function useImportSpec() {
+  return useQuery<ImportTableSpec[]>({
+    queryKey: ['workspaces', 'import-spec'],
+    queryFn: ({ signal }) => api.get<ImportTableSpec[]>('/workspaces/import/spec', { signal }),
+    staleTime: Infinity,
+  });
+}
+
+export function useImportWorkspace() {
+  const queryClient = useQueryClient();
+  return useMutation<WorkspaceImportResult, Error, FormData>({
+    mutationFn: (form) => api.post('/workspaces/import', form),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['workspaces'] });
     },
   });
 }

@@ -117,6 +117,14 @@ export function useWorkspaceHub() {
     }
   }
 
+  // A small import can finish analysis before this is clicked, so open the
+  // workspace directly: the progress view or the dashboard, whichever applies.
+  function handleImported(ws: Workspace) {
+    setView('list');
+    setSelectedScenario(null);
+    handleEnter(ws);
+  }
+
   async function handleCreate() {
     if (!selectedScenario || isSubmitting) return;
 
@@ -245,7 +253,7 @@ export function useWorkspaceHub() {
       onChangeName: setWorkspaceName, onChangeCount: setCustomCount,
       onChangeChurn: setCustomChurn, onChangeIndustry: setCustomIndustry,
       onChangeOutage: setCustomOutage, onChangeDescription: setCustomDescription,
-      onCreate: handleCreate, onRandomCreate: handleRandomCreate,
+      onCreate: handleCreate, onRandomCreate: handleRandomCreate, onImported: handleImported,
       onBack: () => setView('list'),
     },
     adminAccessMessage,
